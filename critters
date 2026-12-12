@@ -17,6 +17,8 @@ Usage: ./critters [--phone] <command> [args]
   team me NAME                say which teammate this Mac is
   team test                   check the coordination logic on this Mac (no emulator)
   member                      join the team's bait drops while fishing by hand
+  export-game                 zip the installed game's files (to send a teammate)
+  install-game <zip|folder>   install the game from those files
   screenshot <name>           save the screen to shots/<name>.png
   stop                        stop a running bot after its current step
 
@@ -47,6 +49,29 @@ use_phone() {
   export SERIAL
 }
 
+GAME=com.farlightgames.pgame.gp
+
+export_game() {   # the Play Store hides the game on the emulator, so teammates install these files instead
+  local v d
+  v=$("$ADB" -s "$SERIAL" shell dumpsys package $GAME | awk -F= '/versionName/ {print $2; exit}' | tr -d '\r')
+  [ -n "$v" ] || { echo "The game isn't installed on $SERIAL"; exit 1; }
+  d="critters-game-$v"; rm -rf "/tmp/$d"; mkdir -p "/tmp/$d"
+  for p in $("$ADB" -s "$SERIAL" shell pm path $GAME | tr -d '\r' | sed 's/^package://'); do
+    "$ADB" -s "$SERIAL" pull "$p" "/tmp/$d/" >/dev/null 2>&1
+  done
+  (cd /tmp && zip -qr "$OLDPWD/$d.zip" "$d") && rm -rf "/tmp/$d"
+  echo "Saved $d.zip ($(du -h "$d.zip" | cut -f1)). Send it privately; install with: ./critters install-game $d.zip"
+}
+
+install_game() {
+  local src=$1 tmp
+  [ -e "$src" ] || { echo "Usage: ./critters install-game <zip|folder>"; exit 1; }
+  if [ -f "$src" ]; then tmp=$(mktemp -d); unzip -q "$src" -d "$tmp"; src=$tmp; fi
+  "$ADB" -s "$SERIAL" install-multiple -r $(find "$src" -name '*.apk')
+  [ -n "$tmp" ] && rm -rf "$tmp"
+  echo "Installed. Open Clash of Critters on the emulator and log in to your account."
+}
+
 setup() {
   python3 -m venv .venv && .venv/bin/pip install -q --upgrade pip && .venv/bin/pip install -q pillow numpy ocrmac
   echo "Setup done. Next: ./critters artifact --offline   (checks it can read the sample screenshots)"
@@ -72,6 +97,8 @@ case "$cmd" in
   artifact)   [ "$1" = --offline ] || device; python artifact.py "$@" ;;
   team)       exec python3 team.py "$@" ;;       # standard library only: no .venv needed
   member)     exec python3 member.py "$@" ;;
+  export-game)  device; export_game ;;
+  install-game) device; install_game "$1" ;;
   screenshot) device; mkdir -p shots; "$ADB" -s "$SERIAL" exec-out screencap -p > "shots/${1:-shot_$(date +%H%M%S)}.png" \
                 && echo "Saved shots/${1:-shot_...}.png" ;;
   stop)       touch STOP; echo "The bot will stop after its current step." ;;

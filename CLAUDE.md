@@ -5,7 +5,7 @@ Owner: Laian. Phone: Android over USB (serial in `.serial`; an emulator is also 
 Or no phone: the dedicated `CoC_Bot` emulator (`emulator-5556`, 1080×2400, 6 GB, Play Store). `emulator-5554` is the bulan dev emulator; the bot never uses it.
 
 ## Files
-- `critters` – the one runner (`./critters help`): picks the device (CoC_Bot emulator by default, `--phone` for USB, or `SERIAL=`), sets up `.venv`, wraps bots in `caffeinate -i`. Subcommands: `setup`, `fish`, `artifact`, `screenshot`, `stop`.
+- `critters` (also `export-game` / `install-game`: the Play Store hides the game on the emulator, so it's installed from copied files) – the one runner (`./critters help`): picks the device (CoC_Bot emulator by default, `--phone` for USB, or `SERIAL=`), sets up `.venv`, wraps bots in `caffeinate -i`. Subcommands: `setup`, `fish`, `artifact`, `screenshot`, `stop`.
 - `fish.py` – the Fishing Contest bot. Baits you hold show as a button above Rewards (bottom right) only while you have one; it's absent otherwise (confirmed by the owner 2026-12-12, button itself not seen yet). See README.md for usage, strategy and what isn't verified (bait dropping).
 - `artifact.py` – the Artifact Adventure bot. `./critters artifact` (play), `--max-runs N`, `--check` (read current screen), `--offline` (run the screen reader over `shots/*.png`, no device).
 - `team.py` / `member.py` / `team_test.py` – team bait drops over Tailscale (UDP, stdlib only); design in `docs/designs/2026-12-12-bait-coordination.md`. `./critters team test` runs the scenarios.

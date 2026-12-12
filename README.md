@@ -46,7 +46,11 @@ Team bait drops and the member app use only Python's standard library, so a team
 1. **Install Android Studio** from developer.android.com. It brings `adb` and the emulator. The scripts expect the Android SDK in `~/Library/Android/sdk`.
 2. **Create the emulator.** In Android Studio → Device Manager, create a device named `CoC_Bot`: a phone profile at 1080×2400, a Google Play system image, and about 6 GB of RAM. The scripts start it on port 5556, so its id is `emulator-5556`.
    - Or use a real phone: turn on USB debugging, plug it in, and set `SERIAL=<id from adb devices>`.
-3. **Install the game** from the Play Store on the emulator and log in to your own account by hand.
+3. **Install the game.** The Play Store hides Clash of Critters on Google's emulator, so it's installed from files copied off a device that has it:
+   - Someone who already has it running (on the emulator or a USB phone) runs `./critters export-game` (or `./critters --phone export-game`). This saves `critters-game-<version>.zip`, about 190 MB. Send it privately, for example by AirDrop.
+   - The new player runs `./critters install-game critters-game-<version>.zip`. It needs an Apple Silicon Mac, since the files are the arm64 build.
+   - Open the game, let it download its data, skip the intro, then switch to your own account from the game's account menu. If you sign in with Apple / Game Center on an iPhone, that option may not exist on Android, so link another login on the iPhone first.
+   - The emulator never updates the game by itself. After a game update, update it on the device that has the Play Store version and repeat these steps.
 4. **Set up Python** (Python 3.10 or newer):
    ```bash
    ./critters setup
@@ -90,6 +94,8 @@ Everything goes through one script, `critters`:
 ./critters artifact [--check|--offline|--max-runs N]   # Artifact Adventure bot
 ./critters team init|me|test        # team bait drops (see below)
 ./critters member                   # join team bait drops while fishing by hand
+./critters export-game              # zip the installed game's files for a teammate
+./critters install-game <zip>       # install the game from that zip
 ./critters screenshot <name>        # save the screen to shots/<name>.png
 ./critters stop                     # stop a running bot after its current step
 ```
