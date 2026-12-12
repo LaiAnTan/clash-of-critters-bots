@@ -39,9 +39,13 @@ PLAN = dict(
 BAR_Y = (1760, 1790)      # rows of the bar
 BAR_X = (280, 830)        # columns of the bar
 FLOAT_RANGE = (312, 796)   # the float's centre bounces between these x values
-FLOAT_SPEED = 355         # px/s the float moves (measured from a screen recording)
-CAPTURE_LAG = 0.25        # s between the frame being captured and screencap returning (calibrate)
-TAP_LAG = 0.05            # s between sending a tap and the game seeing it (calibrate)
+FLOAT_SPEED = 355         # px/s the float moves when there's no measurement yet; each mini-game measures its own
+FRAME_AT = 0.03           # s after asking for the bar's rows that the frame is captured (the request takes ~0.06 s)
+TAP_LAG = 0.04            # s between sending a tap and the game seeing it (input tap takes ~0.047 s)
+AIM = 0.15                # tap when the float will be within this share of the zone's width from its middle
+TAP_PAUSE = 0.3           # s after a tap before aiming again (the zone jumps after a hit)
+BAR_GONE = 1.0            # s without the bar before the mini-game counts as over (it blinks after a tap)
+MG_LOG = 'minigame_log.csv'   # one row per mini-game tap: hit or miss, for tuning the numbers above
 MINIGAME_TIMEOUT = 35     # the mini-game's own timer is 30 s
 REEL_TIMEOUT = 40         # seconds to wait for a bite
 SWIPE_X = 0.12            # Collections scroll line, as a share of the width (a swipe that doesn't move = a tap)
@@ -126,10 +130,14 @@ def same(s1, s2):
 
 
 def read_bar(img):
-    """(float x, yellow zone start, yellow zone end) in screen pixels, or None if no mini-game bar"""
+    """(float x, yellow zone start, yellow zone end) in REF pixels, or None if no mini-game bar"""
     sx, sy = img.width / REF_W, img.height / REF_H
-    a = np.asarray(img.crop((int(BAR_X[0] * sx), int(BAR_Y[0] * sy), int(BAR_X[1] * sx), int(BAR_Y[1] * sy)))
-                   .convert('RGB')).astype(int)
+    return bar_in(img.crop((int(BAR_X[0] * sx), int(BAR_Y[0] * sy), int(BAR_X[1] * sx), int(BAR_Y[1] * sy))), sx)
+
+
+def bar_in(crop, sx):
+    """the float and yellow zone in a crop of the bar's rows and columns"""
+    a = np.asarray(crop.convert('RGB')).astype(int)
     r, g, b = a[..., 0], a[..., 1], a[..., 2]
     red = np.where(((r > 180) & (g < 90) & (b < 90)).any(axis=0))[0]
     yel = np.where(((r > 220) & (g > 200) & (b < 80)).sum(axis=0) >= 3)[0]
@@ -139,12 +147,27 @@ def read_bar(img):
     return to_x(red.mean()), to_x(yel.min()), to_x(yel.max())
 
 
-def float_at(x0, d, dt, lo, hi):
+def float_at(x0, d, dt, lo, hi, speed=FLOAT_SPEED):
     """where a float at x0 moving in direction d (+1/-1) is after dt seconds, bouncing between lo and hi"""
     span = hi - lo
-    p = (x0 - lo) + d * FLOAT_SPEED * dt
+    p = (x0 - lo) + d * speed * dt
     p %= 2 * span
     return lo + (p if p <= span else 2 * span - p)
+
+
+def float_motion(seen):
+    """(direction +1/-1, speed px/s) from recent (time, x) readings, or (None, None) right after a bounce"""
+    if len(seen) < 2 or abs(seen[-1][1] - seen[-2][1]) < 2:
+        return None, None
+    d = 1 if seen[-1][1] > seen[-2][1] else -1
+    run = [seen[-1]]                                 # readings since the last bounce, newest first
+    for s in reversed(seen[:-1]):
+        if (run[-1][1] - s[1]) * d <= 0:
+            break
+        run.append(s)
+    if len(run) >= 3 and run[0][0] - run[-1][0] > 0.1:
+        return d, abs(run[0][1] - run[-1][1]) / (run[0][0] - run[-1][0])
+    return d, FLOAT_SPEED
 
 
 def button_state(img):
@@ -234,7 +257,6 @@ class Fisher:
         self.casts = 0
         self.best, self.start_best, self.gains, self.team_start = {}, {}, {}, None
         self.rods = None
-        self.debug = bool(os.environ.get('FISH_DEBUG'))
         self.luck = None           # (thumbnail, level) of the last luck read
         new = not os.path.exists(LOG)
         self.log = open(LOG, 'a', newline='')
@@ -499,25 +521,15 @@ class Fisher:
         self.tap('cast')
         t0 = self.t_cast = time.time()
         self.mg_start = None
-        last = None                      # (time, float x) from the previous bar reading
         taps = 0
         unknown_since = None             # how long the screen has looked like neither fishing nor a popup
         while time.time() - t0 < REEL_TIMEOUT + MINIGAME_TIMEOUT:
             img = self.shot()
-            t = time.time() - CAPTURE_LAG
             if dimmed(img):
                 return self.read_catch(img, mult, luck, rods, taps)
-            bar = read_bar(img)
-            if bar:
+            if read_bar(img):
                 self.mg_start = self.mg_start or time.time()
-                x, lo, hi = bar
-                if last and 0.05 < t - last[0] < 0.8 and abs(x - last[1]) > 3:
-                    self.hit(x, 1 if x > last[1] else -1, t, lo, hi)
-                    taps += 1
-                    last = None
-                    time.sleep(0.35)     # let the game react before reading the bar again
-                else:
-                    last = (t, x)
+                taps += self.play_minigame()
                 continue
             st = button_state(img)
             if st == 'reel':
@@ -538,24 +550,60 @@ class Fisher:
                 time.sleep(0.15)
         return None
 
-    def hit(self, x, d, t, lo, hi):
-        """tap so the float is in the middle of the yellow zone when the game sees the tap"""
-        mid = (lo + hi) / 2
+    def bar_frame(self):
+        """(time the frame was captured, bar reading or None), from the bar's rows only"""
+        w, h = self.ph.size or (REF_W, REF_H)
+        sx, sy = w / REF_W, h / REF_H
+        t = time.time()
+        rows = self.ph.rows(int(BAR_Y[0] * sy), int(BAR_Y[1] * sy))
+        if rows is None:                     # e.g. a phone without tail/head: use a full screenshot
+            img = self.shot(); return time.time() - 0.3, read_bar(img)
+        return t + FRAME_AT, bar_in(rows.crop((int(BAR_X[0] * sx), 0, int(BAR_X[1] * sx), rows.height)), sx)
+
+    def play_minigame(self):
+        """watch the bar at ~15 frames a second and tap when the float is about to reach the middle of
+        the yellow zone; returns the number of taps once the bar has gone (fish landed or lost)"""
         a, b = FLOAT_RANGE
-        now = time.time()
-        best = None
-        for i in range(int(0.15 * 1000), int(3.2 * 1000), 5):     # search the next 3 s, from 0.15 s ahead
-            dt = (now - t) + i / 1000 + TAP_LAG
-            p = float_at(x, d, dt, a, b)
-            if abs(p - mid) < (hi - lo) * 0.15:
-                best = i / 1000; break
-        if best is None:
-            best = 0.15
-        time.sleep(best)
-        self.tap('cast', jitter=6)
-        if self.debug:
-            got = read_bar(self.shot())
-            self.say(f'  tap: aimed at {mid:.0f} (zone {lo:.0f}-{hi:.0f}), float now {got[0] if got else "gone"}')
+        seen, taps, gone_since, last_tap, pending = [], 0, None, 0.0, None
+        start = time.time()
+        while time.time() - start < MINIGAME_TIMEOUT:
+            t, bar = self.bar_frame()
+            if bar is None:                                  # also briefly after each tap
+                gone_since = gone_since or time.time()
+                if time.time() - gone_since > BAR_GONE:
+                    break
+                continue
+            gone_since = None
+            x, lo, hi = bar
+            mid = (lo + hi) / 2
+            if pending and t - pending[0] > TAP_PAUSE:      # a hit moves the zone; a miss leaves it
+                self.log_tap(*pending[1:], abs(mid - pending[4]) > 10); pending = None
+            seen = [s for s in seen if t - s[0] < 0.5] + [(t, x)]
+            d, speed = float_motion(seen)
+            if d is None or time.time() - last_tap < TAP_PAUSE:
+                continue
+            now = time.time()
+            for ms in range(0, 120, 5):                      # the next ~2 frames: is this the moment?
+                dt = now - t + ms / 1000 + TAP_LAG
+                p = float_at(x, d, dt, a, b, speed)
+                if abs(p - mid) < (hi - lo) * AIM:
+                    time.sleep(ms / 1000)
+                    self.tap('cast', jitter=6)
+                    last_tap = time.time(); taps += 1
+                    pending = (last_tap, speed, p, lo, mid)
+                    break
+        if pending:
+            self.log_tap(*pending[1:], None)                 # the fish was landed (or lost) on this tap
+        return taps
+
+    def log_tap(self, speed, aimed, lo, mid, hit):
+        new = not os.path.exists(os.path.join(HERE, MG_LOG))
+        with open(os.path.join(HERE, MG_LOG), 'a', newline='') as fh:
+            w = csv.writer(fh)
+            if new:
+                w.writerow(['time', 'speed', 'aimed_x', 'zone_lo', 'zone_mid', 'hit'])
+            w.writerow([datetime.now().isoformat(timespec='seconds'), round(speed), round(aimed), round(lo),
+                        round(mid), '' if hit is None else int(hit)])
 
     def record(self, t0, taps, mult, luck, rods, name, kg, catch, rec):
         now = time.time()

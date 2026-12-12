@@ -123,7 +123,7 @@ Open the game on any screen, then:
 
 **What it does each cast:**
 - Checks the multiplier coin matches the plan before casting, and refuses to cast if it can't confirm it.
-- Taps when the fish bites. If the reel-in mini-game starts, it tracks the float (it bounces at a steady speed), predicts when it will be inside the yellow zone, and taps then. The zone moves after each hit, so it repeats until the fish is landed.
+- Taps when the fish bites. If the reel-in mini-game starts, it watches only the bar's rows (cut out on the device, about 15 frames a second instead of 3 for full screenshots), measures the float's speed, and taps just before the float reaches the middle of the yellow zone. The zone moves after each hit, so it repeats until the fish is landed. Each tap is logged to `minigame_log.csv` as a hit or miss (86% hits over the first 28 judged taps).
 - Reads the catch popup: species and weight. At the start it reads the team's Collections (best weight per species and the total value), and logs every catch that beats a team record. A catch more than 5x the team record is treated as a misread: logged as IGNORED, with the popup saved to `shots/`.
 - Closes catch popups by tapping the empty top of the screen, not the bottom, where the event's own X would take it back to Pinball.
 - Claims rewards when the red dot shows, pressing only green buttons labelled Claim, Confirm, OK and similar. Shop buttons with prices are never pressed.
@@ -131,7 +131,7 @@ Open the game on any screen, then:
 
 **Files it writes:** `fish_log.csv` (one row per cast: time, cast and mini-game seconds, taps, multiplier, luck, rods, species, kg, record), and screenshots in `shots/` when something can't be read.
 
-**Tunable numbers** are at the top of `fish.py`: `PLAN` (multiplier and thresholds), mini-game timing (`FLOAT_SPEED`, `CAPTURE_LAG`, `TAP_LAG`), `SUSPECT_JUMP` (the misread guard), and tap positions.
+**Tunable numbers** are at the top of `fish.py`: `PLAN` (multiplier and thresholds), mini-game timing (`FRAME_AT`, `TAP_LAG`, `AIM`, `TAP_PAUSE`; tune them from `minigame_log.csv`), `SUSPECT_JUMP` (the misread guard), and tap positions.
 
 **Baits held** are read from the number on the bait button above Rewards (it only shows while you hold one), so nothing is stored between runs.
 

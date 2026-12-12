@@ -23,6 +23,7 @@ class Phone:
             sys.exit('No device chosen: start the bot with ./critters (see README)')
         self.points, self.ref = points or {}, ref
         self.size = None
+        self.hdr = None             # raw screenshot header size, learnt from the first screenshot
 
     def _run(self, *args, **kw):
         return subprocess.run([self.adb, '-s', self.serial, *args], capture_output=True, timeout=20, **kw)
@@ -36,11 +37,25 @@ class Phone:
             if not (0 < w < 5000 and 0 < h < 5000 and hdr in (12, 16)):
                 raise ValueError
             img = Image.frombuffer('RGBA', (w, h), data[hdr:], 'raw', 'RGBA', 0, 1).convert('RGB')
+            self.hdr = hdr
         except Exception:                           # fall back to PNG
             r = self._run('exec-out', 'screencap', '-p')
             img = Image.open(io.BytesIO(r.stdout)).convert('RGB')
         self.size = img.size
         return img
+
+    def rows(self, y0, y1):
+        """only screen rows y0..y1, cut out on the device: about 6x faster than a full screenshot, since
+        copying the whole 10 MB frame off the device is most of a screenshot's time. None if unavailable."""
+        if not getattr(self, 'hdr', None):
+            self.shot()
+        if not getattr(self, 'hdr', None):
+            return None
+        w = self.size[0]
+        r = self._run('exec-out', f'screencap | tail -c +{self.hdr + y0 * w * 4 + 1} | head -c {(y1 - y0) * w * 4}')
+        if len(r.stdout) != (y1 - y0) * w * 4:
+            return None
+        return Image.frombuffer('RGBA', (w, y1 - y0), r.stdout, 'raw', 'RGBA', 0, 1).convert('RGB')
 
     def _xy(self, key, jitter=14):
         x, y = self.points[key]
