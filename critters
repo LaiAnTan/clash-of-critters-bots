@@ -70,8 +70,8 @@ case "$cmd" in
   setup)      setup ;;
   fish)       device; python fish.py "$@" ;;
   artifact)   [ "$1" = --offline ] || device; python artifact.py "$@" ;;
-  team)       python team.py "$@" ;;
-  member)     python member.py "$@" ;;
+  team)       exec python3 team.py "$@" ;;       # standard library only: no .venv needed
+  member)     exec python3 member.py "$@" ;;
   screenshot) device; mkdir -p shots; "$ADB" -s "$SERIAL" exec-out screencap -p > "shots/${1:-shot_$(date +%H%M%S)}.png" \
                 && echo "Saved shots/${1:-shot_...}.png" ;;
   stop)       touch STOP; echo "The bot will stop after its current step." ;;
