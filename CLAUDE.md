@@ -5,13 +5,12 @@ Owner: Laian. Phone: Android over USB (serial in `.serial`; an emulator is also 
 Or no phone: the dedicated `CoC_Bot` emulator (`emulator-5556`, 1080×2400, 6 GB, Play Store). `emulator-5554` is the bulan dev emulator; the bot never uses it.
 
 ## Files
-- `fish.py` / `fish.sh` – the Fishing Contest bot. See README.md for usage, strategy and what isn't verified (bait dropping).
-- `bot.py` – the bot. `./run.sh` (play), `./run.sh --max-runs N`, `./run.sh --check` (read current screen), `./run.sh --offline` (run the screen reader over `shots/*.png`, no phone).
+- `critters` – the one runner (`./critters help`): picks the device (CoC_Bot emulator by default, `--phone` for USB, or `SERIAL=`), sets up `.venv`, wraps bots in `caffeinate -i`. Subcommands: `setup`, `fish`, `artifact`, `screenshot`, `stop`.
+- `fish.py` – the Fishing Contest bot. See README.md for usage, strategy and what isn't verified (bait dropping).
+- `artifact.py` – the Artifact Adventure bot. `./critters artifact` (play), `--max-runs N`, `--check` (read current screen), `--offline` (run the screen reader over `shots/*.png`, no device).
+- `phone.py` – `Phone`: adb screenshots/taps/swipes, shared by both bots; device from `$SERIAL`.
 - `ocr.py` – text recognition → `(text, x0, y0, x1, y1)` in pixels, origin top-left. Apple Vision via `ocrmac` (`fast=True` = quick pass on a half-size copy); tesseract fallback. PP-OCRv6 was tried and removed: slightly slower than Vision on this Mac.
-- `emu.sh` – starts `CoC_Bot` if it isn't running, waits for boot, keeps its screen on. `./run.sh --emu …` (must come first) calls it and plays on the emulator.
-- `capture.sh <name>` – saves a phone screenshot to `shots/<name>.png` (`SERIAL=emulator-5556 ./capture.sh <name>` for the emulator).
-- `setup.sh` – creates `.venv` with pillow, numpy, ocrmac. `run.sh` re-runs it if imports fail and wraps the bot in `caffeinate -i`.
-- `log.csv` – one row per Zobo decision, find and adventure end.
+- `artifact_log.csv` – one row per Zobo decision, find and adventure end. `fish_log.csv` – one row per cast.
 - `shots/` – reference screenshots (1080×2412): start, advance, artifact, zobo, ended, backpack, collections. The bot also saves `popup_unread_*`, `zobo_unread_*`, `unknown_*` here when it stops.
 
 ## Game rules (read off the in-game Rules screen)
@@ -20,7 +19,7 @@ Or no phone: the dedicated `CoC_Bot` emulator (`emulator-5556`, 1080×2400, 6 GB
 - Zobo after 2–6 advances (25/37.5/26.25/9/2.25%). Win chance fixed by type (90, 80, 70, 55, 50, 45, 40, 30, 25 Shaman, 20 Pharaoh) + friend support +5/+8/+10. Retreat keeps everything and refunds that room; a lost fight ends the run and loses 1–3 artifacts.
 - Buffs: Rule of Threes (next find ×3), Golden Touch (next find is S), Divine Protection (no Zobo for 3 advances).
 
-## Strategy in bot.py (from a Monte Carlo study)
+## Strategy in artifact.py (from a Monte Carlo study)
 - `FIGHT_BAR = 50` (raise to 60 at torch level 4+). Shown chance already includes the friend bonus; the bot adds base + bonus when shown as "55% +8%".
 - If the backpack holds a new team record worth ≥ `MIN_GAIN` (500) over the codex, only fight at ≥ `PROTECT_BAR` (90), else retreat.
 - Backpack is tracked from artifact popups (name + value); codex read from Collections at start and every `CODEX_REFRESH_RUNS` (10) adventures (scrolls; needs all 20 types).
@@ -34,7 +33,7 @@ Or no phone: the dedicated `CoC_Bot` emulator (`emulator-5556`, 1080×2400, 6 GB
 
 ## Known gaps / next steps
 - Gold/red artifact popups use a different layout (name near the top, value under the picture); reader is layout-agnostic but was not verified on a real gold popup.
-- Friend-bonus win chance ("55% +8%") parsing not verified on a real screenshot (`./capture.sh zobo_bonus`).
+- Friend-bonus win chance ("55% +8%") parsing not verified on a real screenshot (`./critters screenshot zobo_bonus`).
 - Chest/buff popups are recognised by keywords only.
 - Possible speed-up: recognise the Advance screen by pixels and skip text recognition there.
 - No "Save and leave" to wait for offline teammates.

@@ -8,16 +8,17 @@ Strategy (from the simulation write-up):
     only fight at >= PROTECT_BAR, else retreat (keeps everything, refunds the room)
 
 Usage:
-  python3 bot.py --check          read the current screen once and print what the bot sees
-  python3 bot.py --offline        run the screen reader over shots/*.png (no phone needed)
-  python3 bot.py                  play until torches run out (Ctrl+C to stop)
-  python3 bot.py --max-runs 20    stop after 20 adventures
+  ./critters artifact --check          read the current screen once and print what the bot sees
+  ./critters artifact --offline        run the screen reader over shots/*.png (no phone needed)
+  ./critters artifact                  play until torches run out (Ctrl+C to stop)
+  ./critters artifact --max-runs 20    stop after 20 adventures
 """
-import argparse, csv, difflib, io, os, random, re, shutil, subprocess, sys, time
+import argparse, csv, difflib, os, random, re, sys, time
 from datetime import datetime
 import numpy as np
 from PIL import Image, ImageOps
 import ocr
+from phone import Phone
 
 # ----------------------------------------------------------------- settings
 FIGHT_BAR = 50        # fight at this shown win chance or above (use 60 once torch level is 4+)
@@ -41,77 +42,10 @@ NAMES = {  # codex names by rarity, as seen in Collections
              'Papyrus Tapestry', 'Spectral Fesikh'],
 }
 ALL_NAMES = [n for v in NAMES.values() for n in v]
-GAME_PKG = 'com.farlightgames.pgame.gp'
 DISMISS = ('confirm', 'claim', 'collect', 'got it', 'okay', 'ok', 'close', 'continue', 'open another', 'open all', 'skip')  # buttons on reward screens
 UNKNOWN_LIMIT = 8       # unrecognised screens in a row before trying to recover
 MAX_RECOVERIES = 6      # recoveries in a row (back / relaunch) before giving up
 HERE = os.path.dirname(os.path.abspath(__file__))
-
-
-# ----------------------------------------------------------------- adb
-def find_adb():
-    a = shutil.which('adb') or os.path.expanduser('~/Library/Android/sdk/platform-tools/adb')
-    if not os.path.exists(a):
-        sys.exit('adb not found')
-    return a
-
-
-class Phone:
-    def __init__(self):
-        self.adb = find_adb()
-        sp = os.path.join(HERE, '.serial')
-        self.serial = os.environ.get('SERIAL') or (open(sp).read().strip() if os.path.exists(sp) else None)
-        if not self.serial:
-            sys.exit('No phone chosen yet: run ./capture.sh once first')
-        self.size = None
-
-    def _run(self, *args, **kw):
-        return subprocess.run([self.adb, '-s', self.serial, *args], capture_output=True, timeout=20, **kw)
-
-    def shot(self):
-        r = self._run('exec-out', 'screencap')
-        data = r.stdout
-        try:
-            import struct
-            w, h = struct.unpack('<II', data[:8])
-            hdr = len(data) - w * h * 4            # 12 or 16 bytes depending on Android version
-            if not (0 < w < 5000 and 0 < h < 5000 and hdr in (12, 16)):
-                raise ValueError
-            img = Image.frombuffer('RGBA', (w, h), data[hdr:], 'raw', 'RGBA', 0, 1).convert('RGB')
-        except Exception:                           # fall back to PNG
-            r = self._run('exec-out', 'screencap', '-p')
-            img = Image.open(io.BytesIO(r.stdout)).convert('RGB')
-        self.size = img.size
-        return img
-
-    def _xy(self, key, jitter=14):
-        x, y = P[key]
-        w, h = self.size or (REF_W, REF_H)
-        x = x * w / REF_W + random.uniform(-jitter, jitter)
-        y = y * h / REF_H + random.uniform(-jitter, jitter)
-        return int(x), int(y)
-
-    def tap(self, key):
-        x, y = self._xy(key)
-        self._run('shell', 'input', 'tap', str(x), str(y))
-
-    def tap_at(self, x, y, jitter=10):
-        self._run('shell', 'input', 'tap', str(int(x + random.uniform(-jitter, jitter))),
-                  str(int(y + random.uniform(-jitter, jitter))))
-
-    def swipe_up(self):
-        w, h = self.size or (REF_W, REF_H)
-        self._run('shell', 'input', 'swipe', str(w // 2), str(int(h * .75)), str(w // 2), str(int(h * .30)), '700')
-
-    def back(self):
-        self._run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
-
-    def game_in_front(self):
-        out = self._run('shell', 'dumpsys', 'window').stdout.decode(errors='ignore')
-        return any(GAME_PKG in l for l in out.splitlines() if 'mCurrentFocus' in l)
-
-    def launch_game(self):
-        self._run('shell', 'monkey', '-p', GAME_PKG, '-c', 'android.intent.category.LAUNCHER', '1')
 
 
 # ----------------------------------------------------------------- reading the screen
@@ -327,7 +261,7 @@ class Bot:
         self.torches = None
         self.unknown = 0
         self.recoveries = 0
-        self.log = open(os.path.join(HERE, 'log.csv'), 'a', newline='')
+        self.log = open(os.path.join(HERE, 'artifact_log.csv'), 'a', newline='')
         self.w = csv.writer(self.log)
 
     def status(self):
@@ -564,7 +498,7 @@ if __name__ == '__main__':
     a = ap.parse_args()
     if a.offline:
         offline(); sys.exit()
-    ph = Phone()
+    ph = Phone(P, (REF_W, REF_H))
     if a.check:
         img, lines = ph.shot(), None
         lines = ocr.read(img); print('screen:', classify(lines))
@@ -572,8 +506,10 @@ if __name__ == '__main__':
     bot = Bot(ph, a)
     print('Make sure the event screen is open and the multiplier is set to 1x. Ctrl+C to stop.')
     try:
+        stop = os.path.join(HERE, 'STOP')     # ./critters stop
         while bot.step():
-            pass
+            if os.path.exists(stop):
+                os.remove(stop); bot.say('Stopped by ./critters stop.'); break
     except KeyboardInterrupt:
         bot.say('Stopped by you.')
     print()

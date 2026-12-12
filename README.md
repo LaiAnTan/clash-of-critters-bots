@@ -5,7 +5,7 @@ Two auto-players for event modes in *Clash of Critters*. They run on a Mac and c
 | Bot | Event | What it does |
 |---|---|---|
 | `fish.py` | Fishing Contest | Casts, plays the reel-in mini-game, claims rewards, follows the team bait plan |
-| `bot.py` | Artifact Adventure | Advances, decides fight or retreat at each Zobo, protects valuable finds |
+| `artifact.py` | Artifact Adventure | Advances, decides fight or retreat at each Zobo, protects valuable finds |
 
 Both bots play at x1 by default, because the team score counts each catch's raw value and x1 gives the most catches. They never buy anything or enter a password.
 
@@ -33,23 +33,34 @@ flowchart LR
 3. **Install the game** from the Play Store on the emulator and log in to your own account by hand.
 4. **Set up Python** (Python 3.10 or newer):
    ```bash
-   ./setup.sh
+   ./critters setup
    ```
-   This creates `.venv` with Pillow, numpy and `ocrmac` (the bridge to Apple's text recognition).
+   This creates `.venv` with Pillow, numpy and `ocrmac` (the bridge to Apple's text recognition). The bots also run it on first use if it's missing.
 5. **Check it can see the screen.** Open the event screen in the game, then run the `check` command for that bot (below). It prints what the bot reads.
+
+## The runner
+
+Everything goes through one script, `critters`:
+
+```bash
+./critters setup                    # create the Python environment
+./critters fish check|bait N|plan   # Fishing Contest bot
+./critters artifact [--check|--offline|--max-runs N]   # Artifact Adventure bot
+./critters screenshot <name>        # save the screen to shots/<name>.png
+./critters stop                     # stop a running bot after its current step
+```
+
+It starts the `CoC_Bot` emulator if it isn't running, keeps its screen on, and keeps the Mac awake while a bot plays. Put `--phone` first to use a USB phone instead (`./critters --phone fish plan`); its id is saved in `.serial`. Setting `SERIAL=<id>` picks any device.
 
 ## Fishing bot (`fish.py`)
 
 Open Pinball → the fish icon in the right column, so the Fishing Contest screen is showing, then:
 
 ```bash
-./fish.sh check      # print what the bot reads: button, rods, luck, multiplier, baits held
-./fish.sh bait 4     # fish at x1 until 4 baits are caught, then stop
-./fish.sh plan       # play the team plan until rods run out
-touch STOP           # stop cleanly after the current cast
+./critters fish check      # print what the bot reads: button, rods, luck, multiplier, baits held
+./critters fish bait 4     # fish at x1 until 4 baits are caught, then stop
+./critters fish plan       # play the team plan until rods run out
 ```
-
-`fish.sh` starts the emulator if needed and keeps the Mac awake.
 
 **The plan** (from a simulation of the event's published odds):
 - Fish at x1. Hold baits until the team has 4, then drop all 4 together.
@@ -70,36 +81,33 @@ touch STOP           # stop cleanly after the current cast
 
 **Not verified yet:** dropping baits (`drop_baits`). The bait button hasn't been seen on screen yet, so `plan` stops and asks you to drop by hand if it can't find it.
 
-## Artifact Adventure bot (`bot.py`)
+## Artifact Adventure bot (`artifact.py`)
 
 Open the Artifact Adventure start screen, then:
 
 ```bash
-./run.sh --emu --check        # print what the bot reads on the current screen
-./run.sh --emu --max-runs 5   # play 5 adventures
-./run.sh --emu                # play until torches run out
-./run.sh --offline            # test the screen reader on the screenshots in shots/ (no phone)
+./critters artifact --check        # print what the bot reads on the current screen
+./critters artifact --max-runs 5   # play 5 adventures
+./critters artifact                # play until torches run out
+./critters artifact --offline      # test the screen reader on the screenshots in shots/ (no device)
 ```
-
-Drop `--emu` to use a USB phone instead (its id is saved in `.serial`). `capture.sh <name>` saves a screenshot to `shots/<name>.png`.
 
 **The strategy:**
 - At a Zobo, fight if the shown win chance is at least `FIGHT_BAR` (50%), otherwise retreat. Retreating keeps everything and refunds the room.
 - If the backpack holds a new team record worth at least `MIN_GAIN` (500) over the codex, only fight at `PROTECT_BAR` (90%) or higher.
 - The codex (team records) is read from Collections at the start and every 10 adventures.
 
-It logs every decision to `log.csv`.
+It logs every decision to `artifact_log.csv`.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `fish.py`, `fish.sh` | Fishing bot and its launcher |
-| `bot.py`, `run.sh` | Artifact Adventure bot and its launcher. `bot.py` also holds the `Phone` class (adb screenshots and taps) that `fish.py` uses |
+| `critters` | The runner: picks the device, sets up Python, starts a bot |
+| `fish.py` | Fishing Contest bot |
+| `artifact.py` | Artifact Adventure bot |
+| `phone.py` | The device over adb: screenshots, taps, swipes. Shared by both bots |
 | `ocr.py` | Text recognition: returns `(text, x0, y0, x1, y1)` boxes. Apple Vision by default, tesseract as a fallback |
-| `emu.sh` | Starts the `CoC_Bot` emulator if it isn't running and keeps its screen on |
-| `setup.sh` | Creates the Python environment |
-| `capture.sh` | Saves one screenshot |
 | `ref/` | Pictures of the fishing multiplier coin (x1 … x200), used to tell which multiplier is set |
 | `shots/` | A few reference screenshots. Runtime screenshots land here too but aren't committed |
 

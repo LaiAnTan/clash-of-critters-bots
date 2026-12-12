@@ -1,0 +1,73 @@
+#!/bin/bash
+# One runner for everything. ./critters help
+set -e
+cd "$(dirname "$0")"
+SDK="$HOME/Library/Android/sdk"
+ADB=$(command -v adb || echo "$SDK/platform-tools/adb")
+AVD=CoC_Bot EMU=emulator-5556
+
+usage() { cat <<'EOF'
+Usage: ./critters [--phone] <command> [args]
+
+  setup                       create the Python environment (.venv)
+  fish check|bait N|plan      Fishing Contest bot
+  artifact [--check|--offline|--max-runs N]
+                              Artifact Adventure bot
+  screenshot <name>           save the screen to shots/<name>.png
+  stop                        stop a running bot after its current step
+
+Runs on the CoC_Bot emulator (started if needed). --phone uses a USB phone instead.
+EOF
+}
+
+booted() { [ "$("$ADB" -s "$1" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; }
+
+use_emulator() {
+  if ! booted $EMU; then
+    echo "Starting the $AVD emulator..."
+    nohup "$SDK/emulator/emulator" -avd $AVD -port 5556 -no-boot-anim >/dev/null 2>&1 &
+    for _ in $(seq 1 60); do booted $EMU && break; sleep 3; done
+    booted $EMU || { echo "The emulator did not boot"; exit 1; }
+  fi
+  "$ADB" -s $EMU shell svc power stayon true   # screen stays on while the bot plays
+  export SERIAL=$EMU
+}
+
+use_phone() {
+  [ -f .serial ] && SERIAL=$(cat .serial)
+  if [ -z "$SERIAL" ]; then
+    PHONES=$("$ADB" devices | awk 'NR>1 && $2=="device" && $1 !~ /^emulator-/ {print $1}')
+    [ "$(echo "$PHONES" | grep -c .)" = 1 ] || { echo "Plug in exactly one phone with USB debugging on, or set SERIAL=<id>"; "$ADB" devices -l; exit 1; }
+    SERIAL=$PHONES; echo "$SERIAL" > .serial
+  fi
+  export SERIAL
+}
+
+setup() {
+  python3 -m venv .venv && .venv/bin/pip install -q --upgrade pip && .venv/bin/pip install -q pillow numpy ocrmac
+  echo "Setup done. Next: ./critters artifact --offline   (checks it can read the sample screenshots)"
+}
+
+device() {
+  [ -x "$ADB" ] || { echo "adb not found: install Android Studio (see README)"; exit 1; }
+  if [ -n "$SERIAL" ]; then export SERIAL
+  elif [ "$PHONE" = 1 ]; then use_phone
+  else use_emulator; fi
+}
+
+python() {
+  .venv/bin/python -c "import PIL, numpy, ocrmac" 2>/dev/null || { echo "Setting up Python first..."; setup; }
+  exec caffeinate -i .venv/bin/python "$@"   # keeps the Mac awake while it runs
+}
+
+[ "$1" = --phone ] && { PHONE=1; shift; }
+cmd=$1; shift || true
+case "$cmd" in
+  setup)      setup ;;
+  fish)       device; python fish.py "$@" ;;
+  artifact)   [ "$1" = --offline ] || device; python artifact.py "$@" ;;
+  screenshot) device; mkdir -p shots; "$ADB" -s "$SERIAL" exec-out screencap -p > "shots/${1:-shot_$(date +%H%M%S)}.png" \
+                && echo "Saved shots/${1:-shot_...}.png" ;;
+  stop)       touch STOP; echo "The bot will stop after its current step." ;;
+  *)          usage ;;
+esac

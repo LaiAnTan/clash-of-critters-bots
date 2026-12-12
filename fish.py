@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Fishing Contest auto-player (Clash of Critters) over adb.
 
-  python3 fish.py bait 4     fish at x1 until 4 baits have been caught, then stop
-  python3 fish.py plan       play the team plan (see PLAN below) until rods run out
-  python3 fish.py check      read the current screen once and print what the bot sees
+  ./critters fish bait 4     fish at x1 until 4 baits have been caught, then stop
+  ./critters fish plan       play the team plan (see PLAN below) until rods run out
+  ./critters fish check      read the current screen once and print what the bot sees
 
 Start on the Fishing Contest screen.
 """
@@ -12,7 +12,7 @@ from datetime import datetime
 import numpy as np
 from PIL import Image, ImageOps
 import ocr
-from bot import Phone
+from phone import Phone
 
 # ----------------------------------------------------------------- settings
 REF_W, REF_H = 1080, 2400          # tap points and boxes below are on this screen size
@@ -580,6 +580,8 @@ def drop_baits(f, n):
 def check(f):
     img = f.shot()
     print('button:', button_state(img), '| dimmed:', dimmed(img), '| reward dot:', reward_ready(img))
+    if not on_fishing_screen(img):
+        print('(not idle on the fishing screen: rods, luck and multiplier are hidden mid-cast or behind a popup)')
     print('rods:', read_int(img, 'rods'), '| luck:', f.luck_level(img), '| mult (OCR):', read_int(img, 'mult'))
     print('baits held (from fish_state.json):', f.st['baits'])
 
