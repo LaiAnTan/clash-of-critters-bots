@@ -35,11 +35,13 @@ flowchart LR
 | Pillow | 13.0 | both bots: reading screenshots | `./critters setup` |
 | numpy | 2.5 | both bots: pixel checks | `./critters setup` |
 | ocrmac | 1.0 | both bots: Python access to Apple Vision (brings `pyobjc`) | `./critters setup` |
-| Tailscale | any recent | team bait drops only: connects teammates' Macs | tailscale.com/download |
+| Tailscale | any recent | team bait drops only: connects teammates' Macs | tailscale.com/download (see [Team setup](#team-setup-optional-for-team-bait-drops)) |
 
 Team bait drops and the member app use only Python's standard library, so a teammate who fishes by hand needs just Python and Tailscale. Optional: `tesseract` and `pytesseract` as a fallback text reader (untested on these screens).
 
 ## Setup (Mac)
+
+### Bot setup
 
 1. **Install Android Studio** from developer.android.com. It brings `adb` and the emulator. The scripts expect the Android SDK in `~/Library/Android/sdk`.
 2. **Create the emulator.** In Android Studio → Device Manager, create a device named `CoC_Bot`: a phone profile at 1080×2400, a Google Play system image, and about 6 GB of RAM. The scripts start it on port 5556, so its id is `emulator-5556`.
@@ -51,20 +53,32 @@ Team bait drops and the member app use only Python's standard library, so a team
    ```
    This creates `.venv` with Pillow, numpy and `ocrmac` (the bridge to Apple's text recognition). The bots also run it on first use if it's missing.
 5. **Check it can see the screen.** Open the event screen in the game, then run the `check` command for that bot (below). It prints what the bot reads.
-6. **Team bait drops (optional).** Everyone on the team installs Tailscale and signs in to the same network.
-   - One person makes the team file, listing each teammate's name and their Mac's Tailscale name (shown in the Tailscale app):
-     ```bash
-     ./critters team init laian=laians-macbook jy06=jy-mac lts=lts-imac
-     ```
-     Optionally set `"event_ends": "2026-12-13T22:00:00+08:00"` in `team.json` to turn on the last-hour rule.
-   - They send `team.json` to each teammate privately. It holds the team key, so it's never committed.
-   - Each teammate puts it in their copy of the repo and says who they are:
-     ```bash
-     ./critters team me jy06
-     ```
-   - Check it works: `./critters team test` (no emulator needed).
+### Team setup (optional, for team bait drops)
 
-   Teammates who fish by hand skip steps 1–5: they only need Python, Tailscale and this repo.
+Hand players only need this part plus Python 3.10 or newer; they can skip the bot setup above.
+
+**1. Tailscale** connects the teammates' Macs as if they were on one network, wherever they are. It's free for small teams.
+
+1. One person (the team owner) creates a Tailscale account at tailscale.com and installs the app: tailscale.com/download, or "Tailscale" in the Mac App Store.
+2. The owner invites everyone else: Tailscale admin console → **Users** → **Invite users**, by email or invite link.
+3. Each teammate installs the app and signs in through the invite, so all Macs join the owner's network (tailnet).
+4. Each teammate notes their Mac's Tailscale name. It's in the Tailscale menu bar icon under **This device**, or on the admin console's **Machines** page (for example `jy-mac`).
+5. Check two Macs can reach each other: `ping jy-mac` from another teammate's Mac. If the name doesn't resolve, turn on **MagicDNS** in the admin console under **DNS** (it's on by default for new accounts).
+6. The first time a bot or member app runs, macOS may ask whether Python may accept incoming network connections. Click **Allow**, or teammates won't hear this Mac.
+
+**2. The team file**
+
+1. One person makes it, listing each teammate's name and their Mac's Tailscale name:
+   ```bash
+   ./critters team init laian=laians-macbook jy06=jy-mac lts=lts-imac
+   ```
+   Optionally set `"event_ends": "2026-12-13T22:00:00+08:00"` in `team.json` to turn on the last-hour rule.
+2. They send `team.json` to each teammate privately. It holds the team key, so it's never committed.
+3. Each teammate puts it in their copy of the repo and says who they are:
+   ```bash
+   ./critters team me jy06
+   ```
+4. Check the logic works: `./critters team test` (no emulator or network needed).
 
 ## The runner
 
@@ -136,7 +150,7 @@ sequenceDiagram
 - **In the last hour of the event** (set `event_ends` in `team.json`), the team drops whatever it holds.
 - Every call is logged to `team_log.csv`.
 
-Setup is step 6 of [Setup](#setup-mac). Then bots run `./critters fish plan` as usual. Hand players run `./critters member`, type `+` each time they catch a bait, and press Enter when a drop call pops up.
+Set it up with [Team setup](#team-setup-optional-for-team-bait-drops). Then bots run `./critters fish plan` as usual. Hand players run `./critters member`, type `+` each time they catch a bait, and press Enter when a drop call pops up.
 
 To check the logic on one Mac without an emulator, run `./critters team test`. It plays out 22 situations with pretend teammates (pooling, an offline teammate, outsiders dropping, lost messages, two leaders at once, hand players who don't answer).
 
