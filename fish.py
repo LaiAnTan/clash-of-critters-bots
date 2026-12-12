@@ -174,6 +174,12 @@ def sky_blue(img):
     return ((a[..., 2] > 200) & (a[..., 2] > a[..., 0] + 40)).mean() > 0.25
 
 
+def left_event(img):
+    """out on the Pinball screen or the town (tabs or Pinball's PUSH button showing)"""
+    t = ocr_text(img)
+    return any(w in t for w in ('push', 'mall', 'pinball', 'goldrush'))
+
+
 def ocr_text(img):
     return ' '.join(l[0].lower() for l in ocr.read(img, fast=True))
 
@@ -255,7 +261,7 @@ class Fisher:
             else:
                 lines = [l[0].lower() for l in ocr.read(img, fast=True)]
                 if any('push' in l or 'mall' in l for l in lines):  # the Pinball screen
-                    self.say('on the Pinball screen: opening the Fishing Contest')
+                    self.say('on the Pinball screen: going back to the Fishing Contest')
                     self.tap('fishing'); time.sleep(3)
                 elif any(l.strip() == 'pinball' for l in lines):     # the town: Pinball is a bottom tab
                     self.tap('pinball_tab'); time.sleep(3)
@@ -440,13 +446,18 @@ class Fisher:
     def cast(self, mult, luck, rods):
         """one cast: tap, wait for the bite, reel, play the mini-game, read the catch.
         Returns the catch text, 'escaped', or None if nothing happened."""
+        if not on_fishing_screen(self.shot()):
+            return None                  # the caller's status() walks back to the fishing screen
         if not self.wait_for(lambda i: self.mult(i) == mult, 3, every=0.5):
+            if not on_fishing_screen(self.shot()):
+                return None
             sys.exit(f'Stopped: the multiplier button does not show x{mult}; not casting.')
         self.tap('cast')
         t0 = self.t_cast = time.time()
         self.mg_start = None
         last = None                      # (time, float x) from the previous bar reading
         taps = 0
+        unknown_since = None             # how long the screen has looked like neither fishing nor a popup
         while time.time() - t0 < REEL_TIMEOUT + MINIGAME_TIMEOUT:
             img = self.shot()
             t = time.time() - CAPTURE_LAG
@@ -473,6 +484,13 @@ class Fisher:
                 self.record(t0, taps, mult, luck, rods, '', '', 'ESCAPED', '')
                 return 'escaped'
             else:
+                if st is None:
+                    unknown_since = unknown_since or time.time()
+                    if time.time() - unknown_since > 3 and left_event(img):
+                        self.say('left the Fishing Contest mid-cast: going back')
+                        self.home(); return None
+                else:
+                    unknown_since = None
                 time.sleep(0.15)
         return None
 

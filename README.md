@@ -58,6 +58,8 @@ Once per Mac (Apple Silicon, M1 or newer):
 
 Then, every time: **open the game on any screen and run `./critters fish`.** The bot opens the Fishing Contest itself (from the town, Pinball, or with the game closed) and closes shop offers on the way without buying anything.
 
+> **Turn off Low Power Mode** (System Settings → Battery, both "on battery" and "on power adapter") and keep the Mac plugged in. Low Power Mode slows the emulator enough that the bot misses the reel-in mini-game: on an M4, screenshots went from about 0.4 s to 1 s each and the bot stopped tapping. To check: `time (for i in 1 2 3 4 5; do adb exec-out screencap -p >/dev/null; done)` with the game open should take about 2–2.5 s.
+
 With one device running, the runner uses it. With several, pick one with `--device <id>` (ids from `adb devices`). A USB phone with USB debugging on works too: `./critters --phone fish`.
 
 ### Team setup (optional, for team bait drops)
@@ -123,8 +125,9 @@ Open the game on any screen, then:
 - Checks the multiplier coin matches the plan before casting, and refuses to cast if it can't confirm it.
 - Taps when the fish bites. If the reel-in mini-game starts, it tracks the float (it bounces at a steady speed), predicts when it will be inside the yellow zone, and taps then. The zone moves after each hit, so it repeats until the fish is landed.
 - Reads the catch popup: species and weight. At the start it reads the team's Collections (best weight per species and the total value), and logs every catch that beats a team record. A catch more than 5x the team record is treated as a misread: logged as IGNORED, with the popup saved to `shots/`.
+- Closes catch popups by tapping the empty top of the screen, not the bottom, where the event's own X would take it back to Pinball.
 - Claims rewards when the red dot shows, pressing only green buttons labelled Claim, Confirm, OK and similar. Shop buttons with prices are never pressed.
-- Finds its way to the Fishing Contest at the start and whenever it ends up elsewhere: opens the game if it's closed, goes town → Pinball → Fishing Contest, and closes shop offers with their X. If the game says it's logged in on another device, it stops and tells you rather than pressing Restart (that would log your phone out).
+- Finds its way to the Fishing Contest at the start and whenever it ends up elsewhere, even mid-cast (it notices within a few seconds, without tapping anything on Pinball): opens the game if it's closed, goes town → Pinball → Fishing Contest, and closes shop offers with their X. If the game says it's logged in on another device, it stops and tells you rather than pressing Restart (that would log your phone out).
 
 **Files it writes:** `fish_log.csv` (one row per cast: time, cast and mini-game seconds, taps, multiplier, luck, rods, species, kg, record), and screenshots in `shots/` when something can't be read.
 
