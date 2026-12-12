@@ -44,6 +44,7 @@ CAPTURE_LAG = 0.25        # s between the frame being captured and screencap ret
 TAP_LAG = 0.05            # s between sending a tap and the game seeing it (calibrate)
 MINIGAME_TIMEOUT = 35     # the mini-game's own timer is 30 s
 REEL_TIMEOUT = 40         # seconds to wait for a bite
+SWIPE_X = 0.12            # Collections scroll line, as a share of the width (a swipe that doesn't move = a tap)
 TILE_COLUMN = (860, 1080, 120, 1700)   # Pinball's right-hand column of event tiles (x0, x1, y0, y1)
 TILE_MATCH = 0.7          # picture match needed to call it the Fishing Contest tile (it scores 0.95, others <0.4)
 TILE_TAP = (75, 80)       # from the matched fish picture's corner to the middle of the tile
@@ -411,9 +412,12 @@ class Fisher:
         """{species: best kg} and the Total Value, read off the team's Collections (scrolls through it)"""
         self.tap('collections'); time.sleep(2.5)
         best, total = {}, None
-        for _ in range(10):
+        for i in range(10):
             img = self.shot()
             lines = ocr.read(img)
+            if i == 0 and not any('total value' in l[0].lower() for l in lines):
+                self.say("Collections didn't open; skipping it")    # never swipe over a screen we don't know
+                self.home(); return best, total
             for l in lines:
                 if total is None and 'total value' in l[0].lower():
                     m = re.search(r'([\d,]{3,})', l[0]); total = int(m.group(1).replace(',', '')) if m else None
@@ -430,8 +434,9 @@ class Fisher:
                         best[name] = w; new += 1
             if not new or any(l[0].strip() == '???' for l in lines):
                 break
-            w, h = img.size
-            self.ph._run('shell', 'input', 'swipe', str(w // 2), str(int(h * .78)), str(w // 2), str(int(h * .30)), '900')
+            w, h = img.size                  # swipe down the middle of the first column's cards: every card has
+            x = int(w * SWIPE_X)             # the catcher's avatar over the gaps; a swipe that doesn't scroll taps it
+            self.ph._run('shell', 'input', 'swipe', str(x), str(int(h * .78)), str(x), str(int(h * .30)), '900')
             time.sleep(1.5)
         self.close_panel()
         return best, total
