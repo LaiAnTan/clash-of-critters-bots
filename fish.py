@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image, ImageOps
 import ocr
 from phone import Phone
+from team import Link, drop_count, load_team
 
 # ----------------------------------------------------------------- settings
 REF_W, REF_H = 1080, 2400          # tap points and boxes below are on this screen size
@@ -41,6 +42,8 @@ CAPTURE_LAG = 0.25        # s between the frame being captured and screencap ret
 TAP_LAG = 0.05            # s between sending a tap and the game seeing it (calibrate)
 MINIGAME_TIMEOUT = 35     # the mini-game's own timer is 30 s
 REEL_TIMEOUT = 40         # seconds to wait for a bite
+DROP_PREP = 15            # s before a team drop: stop casting and wait for the agreed time
+PRETEND_DROP = os.environ.get('FISH_PRETEND_DROP') == '1'   # count drops without tapping (testing)
 STOP_FILE = 'STOP'        # create this file in the project folder to stop after the current cast
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, 'fish_state.json')    # baits held, carried between runs
@@ -525,7 +528,8 @@ def run_bait(f, n):
     f.say(f'Done: caught {f.caught_baits} bait(s), holding {f.st["baits"]}.')
 
 
-def run_plan(f):
+def run_plan(f, link=None):
+    """link: a team.Link when team.json exists; without one (or when no teammate answers) the solo rule applies"""
     s = f.status()
     if s is None:
         f.say('Start on the Fishing Contest screen.'); return
@@ -536,6 +540,7 @@ def run_plan(f):
     f.say(f'Plan: {start_rods} rods, rod level {rod}, x{PLAN["big_mult"]} during bait until rod level {target}'
           if big_ok else f'Plan: {start_rods} rods, x1 only')
     f.snapshot()
+    order, last_line = None, ''
     while True:
         s = f.status()
         if s is None:
@@ -548,8 +553,20 @@ def run_plan(f):
                 rod = f.rod_level() or rod
             continue
         active = max(0, (luck or rod) - rod)
-        if f.st['baits'] >= PLAN['hold'] and active == 0:
-            f.say(f'holding {f.st["baits"]} baits: dropping {PLAN["hold"]} now')
+        if link:
+            link.report(f.st['baits'], active)
+            order = order or link.order()
+            line = link.team_line()
+            if line != last_line:
+                f.say('TEAM ' + line); last_line = line
+        if order and time.monotonic() >= order.drop_at - DROP_PREP:
+            dropped = carry_out(f, order, rod)
+            link.done(order.call_id, dropped)
+            order = None
+            continue
+        solo = link is None or (link.alone() and not link.holding())
+        if solo and f.st['baits'] >= PLAN['hold'] and active == 0:
+            f.say(f'holding {f.st["baits"]} baits: dropping {PLAN["hold"]} now (solo)')
             drop_baits(f, PLAN['hold'])
             continue
         want = 1
@@ -563,18 +580,36 @@ def run_plan(f):
             f.say('Stopped by STOP file.'); return
 
 
+def carry_out(f, order, rod):
+    """a team drop: wait for the agreed time, re-read luck, drop without going over the cap. Returns baits dropped."""
+    time.sleep(max(0, order.drop_at - time.monotonic()))
+    s = f.status()
+    active = max(0, ((s[2] if s else None) or rod) - rod)
+    n = drop_count(order, active, f.st['baits'], PLAN['hold'])
+    if n < order.count:
+        f.say(f'TEAM: call {order.call_id}: {active} active now, dropping {n} of {order.count}')
+    return drop_baits(f, n) if n > 0 else 0
+
+
 def drop_baits(f, n):
-    """NOT VERIFIED: the bait button hasn't been seen yet. Looks for it by its text and taps it n times."""
-    for _ in range(n):
+    """Drop n baits; returns how many were dropped. FISH_PRETEND_DROP=1 only updates the count (for testing).
+    NOT VERIFIED: the bait button hasn't been seen yet. Looks for it by its text and taps it."""
+    if PRETEND_DROP:
+        f.st['baits'] -= n; f.save()
+        f.say(f'PRETEND drop of {n} bait(s); holding {f.st["baits"]}')
+        return n
+    for i in range(n):
         lines = ocr.read(f.shot())
         hit = next((l for l in lines if 'bait' in l[0].lower()), None)
         if hit is None:
             f.shot().save(os.path.join(HERE, 'shots', f'fish_nobait_{int(time.time())}.png'))
-            sys.exit('Stopped: could not find the bait button (screenshot saved). Drop the baits by hand.')
+            f.say('Could not find the bait button (screenshot saved). Drop the baits by hand.')
+            return i
         _, x0, y0, x1, y1 = hit
         f.ph.tap_at((x0 + x1) / 2, (y0 + y1) / 2, 6); time.sleep(2)
         f.home()
         f.st['baits'] -= 1; f.save()
+    return n
 
 
 def check(f):
@@ -595,7 +630,14 @@ if __name__ == '__main__':
         if args[0] == 'bait':
             run_bait(f, int(args[1]) if len(args) > 1 else PLAN['hold'])
         elif args[0] == 'plan':
-            run_plan(f)
+            team = load_team()
+            link = None
+            if team is None:
+                f.say('No team.json: playing solo.')
+            else:
+                link = Link(team, 'bot', log=f.say, cap=PLAN['hold']); link.start()
+                f.say(f'Team: I am {team.me}; {len(team.members)} teammates in team.json')
+            run_plan(f, link)
         else:
             check(f)
     except KeyboardInterrupt:

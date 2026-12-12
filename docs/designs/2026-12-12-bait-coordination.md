@@ -1,6 +1,6 @@
 # Bait coordination between teammates: design
 
-Status: architecture ✅ · program design ⏳ · slices ⏳ · done ⏳
+Status: architecture ✅ · program design ✅ · slices ✅ (one PR, by request) · done ⏳
 
 Started: 2026-12-12 · Last updated: 2026-12-12
 
@@ -312,8 +312,8 @@ class Order:                     # what the link asks its own program to do
     call_id: str
     count: int
     drop_at: float
-    others: int = 0              # baits the rest of the call drops; used for the cap check
-    only_if_risen: int = 0       # missed-go case: drop only if active rose by at least this
+    only_if_risen: int = 0       # missed-go case: drop only if active rose by at least this...
+    base_active: int = 0         # ...from the active count when the call arrived
 ```
 
 ### Key functions
@@ -367,7 +367,20 @@ The window size (4) comes from `fish.py`'s `PLAN['hold']`, so it isn't decided i
 
 Nothing. The solo rule in `run_plan` stays as the fallback. The README's "agree round 1 in chat" step goes away.
 
+## Slices
+
+Built as one PR at the user's request.
+
+- [x] 1. Peer link and rules (`team.py`), checked by `team_test.py`: 22 scenarios on one Mac.
+- [x] 2. `fish.py` plan mode asks the link; pretend drops (`FISH_PRETEND_DROP=1`).
+- [x] 3. Member app (`member.py`), checked end to end against a bot link on one Mac.
+- [x] 4. End-of-event rule (`event_ends` in `team.json`).
+- [x] 5. `critters team init|me|test`, `critters member`; README.
+- [ ] 6. Real on-screen bait drop: waits for the first caught bait.
+- [ ] 7. First run across teammates' Macs over Tailscale.
+
 ## Change log
 - 2026-12-12: architecture drafted. Any bot can lead, some teammates play by hand, all on Macs.
 - 2026-12-12: architecture approved with all recommendations. Program design drafted.
+- 2026-12-12: program design approved; built in one PR. Changes found while building: the leader waits 2 hellos after starting before calling (so it has heard everyone); the end-of-event rule tops up to 4 rather than needing 0 active; the drop amount is one shared rule (`drop_count`) used by the bot and the tests; `team.json` gains `event_ends`; `.me` stores which teammate a Mac is.
 - 2026-12-12: added teammates outside the system (no app, or forgetting `+`): top-up calls, a cap check before dropping, a stricter missed-go check, and a guarantee that the link can't crash the bot.

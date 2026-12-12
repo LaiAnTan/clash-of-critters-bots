@@ -55,10 +55,10 @@ input[type=checkbox] { margin-right: 0.4rem; }
 }
 </style>
 <div class="page">
-<nav class="toc" aria-label="Contents"><p class="label">Contents</p><ul><li><a href="#why">Why</a></li><li><a href="#architecture">Architecture</a><ul><li><a href="#today">Today</a></li><li><a href="#after">After</a></li><li><a href="#contracts">Contracts</a></li><li><a href="#a-drop-call">A drop call</a></li><li><a href="#data">Data</a></li><li><a href="#jobs">Jobs</a></li><li><a href="#invariants">Invariants</a></li><li><a href="#failures">Failures</a></li><li><a href="#teammates-outside-the-system">Teammates outside the system</a></li><li><a href="#constraints">Constraints</a></li><li><a href="#decisions">Decisions</a></li><li><a href="#settled-questions-approved-2026-12-12">Settled questions (approved 2026-12-12)</a></li><li><a href="#review-notes">Review notes</a></li></ul></li><li><a href="#program-design">Program design</a><ul><li><a href="#reused-new-changed">Reused, new, changed</a></li><li><a href="#what-happens-step-by-step-a-bot-in-plan-mode">What happens, step by step (a bot in plan mode)</a></li><li><a href="#errors-in-plain-words">Errors, in plain words</a></li><li><a href="#file-layout">File layout</a></li><li><a href="#types">Types</a></li><li><a href="#key-functions">Key functions</a></li><li><a href="#config-top-of-teampy-one-place">Config (top of team.py, one place)</a></li><li><a href="#deleted">Deleted</a></li></ul></li><li><a href="#change-log">Change log</a></li></ul></nav>
+<nav class="toc" aria-label="Contents"><p class="label">Contents</p><ul><li><a href="#why">Why</a></li><li><a href="#architecture">Architecture</a><ul><li><a href="#today">Today</a></li><li><a href="#after">After</a></li><li><a href="#contracts">Contracts</a></li><li><a href="#a-drop-call">A drop call</a></li><li><a href="#data">Data</a></li><li><a href="#jobs">Jobs</a></li><li><a href="#invariants">Invariants</a></li><li><a href="#failures">Failures</a></li><li><a href="#teammates-outside-the-system">Teammates outside the system</a></li><li><a href="#constraints">Constraints</a></li><li><a href="#decisions">Decisions</a></li><li><a href="#settled-questions-approved-2026-12-12">Settled questions (approved 2026-12-12)</a></li><li><a href="#review-notes">Review notes</a></li></ul></li><li><a href="#program-design">Program design</a><ul><li><a href="#reused-new-changed">Reused, new, changed</a></li><li><a href="#what-happens-step-by-step-a-bot-in-plan-mode">What happens, step by step (a bot in plan mode)</a></li><li><a href="#errors-in-plain-words">Errors, in plain words</a></li><li><a href="#file-layout">File layout</a></li><li><a href="#types">Types</a></li><li><a href="#key-functions">Key functions</a></li><li><a href="#config-top-of-teampy-one-place">Config (top of team.py, one place)</a></li><li><a href="#deleted">Deleted</a></li></ul></li><li><a href="#slices">Slices</a></li><li><a href="#change-log">Change log</a></li></ul></nav>
 <main>
 <h1 id="bait-coordination-between-teammates-design">Bait coordination between teammates: design</h1>
-<p>Status: architecture ✅ · program design ⏳ · slices ⏳ · done ⏳</p>
+<p>Status: architecture ✅ · program design ✅ · slices ✅ (one PR, by request) · done ⏳</p>
 <p>Started: 2026-12-12 · Last updated: 2026-12-12</p>
 <h2 id="why">Why</h2>
 <p>A bait gives the whole team +1 luck for 10 minutes, up to 4 at once. The team plan holds baits until the team has 4, drops them together, and fishes x20 in that window. Without talking to each other, every bot can only wait for 4 of its own. A simulation of 20,000 events (4 players, about 3,100 rods each) shows what pooling buys:</p>
@@ -512,8 +512,8 @@ class Order:                     # what the link asks its own program to do
     call_id: str
     count: int
     drop_at: float
-    others: int = 0              # baits the rest of the call drops; used for the cap check
-    only_if_risen: int = 0       # missed-go case: drop only if active rose by at least this
+    only_if_risen: int = 0       # missed-go case: drop only if active rose by at least this...
+    base_active: int = 0         # ...from the active count when the call arrived
 </code></pre>
 <h3 id="key-functions">Key functions</h3>
 <pre><code class="language-python"># team.py
@@ -611,10 +611,22 @@ def drop_baits(f: Fisher, n: int, pretend: bool = False) -&gt; int   # returns b
 <p>The window size (4) comes from <code>fish.py</code>'s <code>PLAN['hold']</code>, so it isn't decided in two places. Pretend drops are switched on with <code>FISH_PRETEND_DROP=1</code>.</p>
 <h3 id="deleted">Deleted</h3>
 <p>Nothing. The solo rule in <code>run_plan</code> stays as the fallback. The README's "agree round 1 in chat" step goes away.</p>
+<h2 id="slices">Slices</h2>
+<p>Built as one PR at the user's request.</p>
+<ul>
+<li><input type="checkbox" checked disabled> 1. Peer link and rules (<code>team.py</code>), checked by <code>team_test.py</code>: 22 scenarios on one Mac.</li>
+<li><input type="checkbox" checked disabled> 2. <code>fish.py</code> plan mode asks the link; pretend drops (<code>FISH_PRETEND_DROP=1</code>).</li>
+<li><input type="checkbox" checked disabled> 3. Member app (<code>member.py</code>), checked end to end against a bot link on one Mac.</li>
+<li><input type="checkbox" checked disabled> 4. End-of-event rule (<code>event_ends</code> in <code>team.json</code>).</li>
+<li><input type="checkbox" checked disabled> 5. <code>critters team init|me|test</code>, <code>critters member</code>; README.</li>
+<li><input type="checkbox" disabled> 6. Real on-screen bait drop: waits for the first caught bait.</li>
+<li><input type="checkbox" disabled> 7. First run across teammates' Macs over Tailscale.</li>
+</ul>
 <h2 id="change-log">Change log</h2>
 <ul>
 <li>2026-12-12: architecture drafted. Any bot can lead, some teammates play by hand, all on Macs.</li>
 <li>2026-12-12: architecture approved with all recommendations. Program design drafted.</li>
+<li>2026-12-12: program design approved; built in one PR. Changes found while building: the leader waits 2 hellos after starting before calling (so it has heard everyone); the end-of-event rule tops up to 4 rather than needing 0 active; the drop amount is one shared rule (<code>drop_count</code>) used by the bot and the tests; <code>team.json</code> gains <code>event_ends</code>; <code>.me</code> stores which teammate a Mac is.</li>
 <li>2026-12-12: added teammates outside the system (no app, or forgetting <code>+</code>): top-up calls, a cap check before dropping, a stricter missed-go check, and a guarantee that the link can't crash the bot.</li>
 </ul>
 </main>

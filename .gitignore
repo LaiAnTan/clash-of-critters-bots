@@ -16,3 +16,4 @@ shots/*
 !shots/fish_main.png
 team.json
 team_log.csv
+.me
