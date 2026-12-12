@@ -1,0 +1,600 @@
+#!/usr/bin/env python3
+"""Fishing Contest auto-player (Clash of Critters) over adb.
+
+  python3 fish.py bait 4     fish at x1 until 4 baits have been caught, then stop
+  python3 fish.py plan       play the team plan (see PLAN below) until rods run out
+  python3 fish.py check      read the current screen once and print what the bot sees
+
+Start on the Fishing Contest screen.
+"""
+import csv, difflib, json, os, re, sys, time
+from datetime import datetime
+import numpy as np
+from PIL import Image, ImageOps
+import ocr
+from bot import Phone
+
+# ----------------------------------------------------------------- settings
+REF_W, REF_H = 1080, 2400          # tap points and boxes below are on this screen size
+PT = dict(fishing=(980, 580), collections=(110, 2130), cast=(540, 2050), mult=(735, 1965), luck=(110, 1940), rewards=(960, 2130), close=(540, 2300))
+BOX = dict(rods=(495, 2165, 650, 2245), mult=(680, 1910, 800, 2020), luck=(50, 1880, 175, 2000),
+           button=(420, 1940, 660, 2170), sky=(0, 300, 1080, 700))
+CONFIRM_WORDS = ('claim', 'confirm', 'ok', 'okay', 'collect', 'got it', 'continue', 'receive')  # green buttons it may press
+REWARD_DOT = (1035, 2065)          # red dot on the Rewards button when something can be claimed
+MULTS = [1, 2, 3, 5, 10, 20, 50, 100, 200]   # order the multiplier button cycles through
+ROD_LEVEL = {'basic': 1, 'purple': 2, 'gold': 3}   # anything else counts as the final rod (4)
+
+# the plan, from the "Fishing Contest: Team Plan" doc
+PLAN = dict(
+    big_mult=20,          # multiplier while baits are up
+    min_active=3,         # use big_mult when at least this many baits are active (team luck from bait)
+    hold=4,               # drop our own baits only once we hold this many, all at once
+    x1_only_below=1000,   # with this many rods or fewer at the start, never leave x1
+    gold_rod_from=2500,   # with this many rods or more, keep big_mult until the Gold rod, else Purple
+)
+# mini-game: a float slides along a bar; tap while it is inside the yellow zone
+BAR_Y = (1760, 1790)      # rows of the bar
+BAR_X = (280, 830)        # columns of the bar
+FLOAT_RANGE = (312, 796)   # the float's centre bounces between these x values
+FLOAT_SPEED = 355         # px/s the float moves (measured from a screen recording)
+CAPTURE_LAG = 0.25        # s between the frame being captured and screencap returning (calibrate)
+TAP_LAG = 0.05            # s between sending a tap and the game seeing it (calibrate)
+MINIGAME_TIMEOUT = 35     # the mini-game's own timer is 30 s
+REEL_TIMEOUT = 40         # seconds to wait for a bite
+STOP_FILE = 'STOP'        # create this file in the project folder to stop after the current cast
+HERE = os.path.dirname(os.path.abspath(__file__))
+STATE = os.path.join(HERE, 'fish_state.json')    # baits held, carried between runs
+LOG = os.path.join(HERE, 'fish_log.csv')
+
+
+# ----------------------------------------------------------------- reading the screen
+def box(img, k):
+    sx, sy = img.width / REF_W, img.height / REF_H
+    x0, y0, x1, y1 = BOX[k]
+    return img.crop((int(x0 * sx), int(y0 * sy), int(x1 * sx), int(y1 * sy)))
+
+
+def white_text(crop, scale=3):
+    """white game text with a dark outline -> black on white, upscaled, for OCR"""
+    a = np.asarray(crop.convert('RGB')).astype(int)
+    m = (a.min(axis=2) > 200)
+    out = Image.fromarray(np.where(m, 0, 255).astype('uint8'))
+    return ImageOps.expand(out.resize((out.width * scale, out.height * scale)), 20, fill=255)
+
+
+def read_int(img, k):
+    txt = ' '.join(l[0] for l in ocr.read(white_text(box(img, k))))
+    digits = ''.join(c for c in txt.replace('O', '0').replace('o', '0') if c.isdigit())
+    return int(digits) if digits else None
+
+
+def kg_of(img, line):
+    """weight in kg from an OCR line like '[icon] 145.76 kg'. The icon is cut off by finding where the
+    first bright blob (the icon) ends, then the rest is read again."""
+    t, x0, y0, x1, y1 = line
+    left = max(0, int(x0 - 60))
+    strip = np.asarray(img.crop((left, int(y0), int(x1 + 10), int(y1))).convert('RGB')).astype(int)
+    cols = (strip.max(axis=2) > 150).sum(axis=0) > 2
+    runs, start = [], None
+    for i, c in enumerate(list(cols) + [False]):
+        if c and start is None: start = i
+        if not c and start is not None: runs.append((start, i)); start = None
+    cut = int(x0)
+    if runs and 18 <= runs[0][1] - runs[0][0] <= 70 and len(runs) > 1:
+        cut = left + runs[1][0] - 4
+    crop = img.crop((cut, int(y0 - 4), int(x1 + 10), int(y1 + 4)))
+    txt = ' '.join(l[0] for l in ocr.read(ImageOps.expand(crop.resize((crop.width * 2, crop.height * 2)), 20)))
+    m = re.search(r'(\d[\d,]*\.\d\d)', txt)
+    if not m:                                   # fall back to the first read when it is clearly separated
+        m = re.search(r'(?:^|[^\d.])\s(\d[\d,]*\.\d\d)\s*k', t)
+    return float(m.group(1).replace(',', '')) if m else None
+
+
+def sig(img, k=None):
+    """small black/white thumbnail of a box's light text, to recognise it again without OCR"""
+    a = np.asarray((box(img, k) if k else img).convert('RGB')).astype(int)
+    m = (a[..., 0] > 215) & (a[..., 1] > 215)          # white (multiplier) or pale yellow (luck) text
+    return np.asarray(Image.fromarray((m * 255).astype('uint8')).resize((24, 24))) > 127
+
+
+def same(s1, s2):
+    return s1 is not None and s2 is not None and (s1 != s2).mean() < 0.06
+
+
+def read_bar(img):
+    """(float x, yellow zone start, yellow zone end) in screen pixels, or None if no mini-game bar"""
+    sx, sy = img.width / REF_W, img.height / REF_H
+    a = np.asarray(img.crop((int(BAR_X[0] * sx), int(BAR_Y[0] * sy), int(BAR_X[1] * sx), int(BAR_Y[1] * sy)))
+                   .convert('RGB')).astype(int)
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    red = np.where(((r > 180) & (g < 90) & (b < 90)).any(axis=0))[0]
+    yel = np.where(((r > 220) & (g > 200) & (b < 80)).sum(axis=0) >= 3)[0]
+    if len(red) == 0 or len(yel) < 10:
+        return None
+    to_x = lambda i: BAR_X[0] + i / sx
+    return to_x(red.mean()), to_x(yel.min()), to_x(yel.max())
+
+
+def float_at(x0, d, dt, lo, hi):
+    """where a float at x0 moving in direction d (+1/-1) is after dt seconds, bouncing between lo and hi"""
+    span = hi - lo
+    p = (x0 - lo) + d * FLOAT_SPEED * dt
+    p %= 2 * span
+    return lo + (p if p <= span else 2 * span - p)
+
+
+def button_state(img):
+    """'ready' (green cast button), 'wait' (grey, line in the water), 'reel' (purple), or None"""
+    a = np.asarray(box(img, 'button').convert('RGB')).astype(int)
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    n = r.size
+    purple = ((r > 120) & (b > 200) & (g < 120)).sum() / n
+    green = ((g > 170) & (r < 170) & (b < 140)).sum() / n
+    grey = ((abs(r - g) < 12) & (abs(g - b) < 12) & (r > 150) & (r < 245)).sum() / n
+    best = max((purple, 'reel'), (green, 'ready'), (grey, 'wait'))
+    return best[1] if best[0] > 0.12 else None
+
+
+def green_behind(img, line):
+    """True if a text line sits on a green button"""
+    t, x0, y0, x1, y1 = line
+    a = np.asarray(img.crop((int(x0) - 15, int(y0) - 12, int(x1) + 15, int(y1) + 12)).convert('RGB')).astype(int)
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    return ((g > 170) & (r < 180) & (b < 110)).mean() > 0.35
+
+
+def dimmed(img):
+    """a popup darkens the whole screen behind it"""
+    return np.asarray(box(img, 'sky').convert('L')).mean() < 90
+
+
+def reward_ready(img):
+    sx, sy = img.width / REF_W, img.height / REF_H
+    r, g, b = img.getpixel((int(REWARD_DOT[0] * sx), int(REWARD_DOT[1] * sy)))[:3]
+    return r > 200 and g < 90 and b < 90
+
+
+def on_fishing_screen(img):
+    return not dimmed(img) and button_state(img) == 'ready'
+
+
+def text_mask(crop):
+    a = np.asarray(crop.convert('RGB')).astype(int)
+    return (a[..., 0] > 215) & (a[..., 1] > 215) & (a[..., 2] > 215)
+
+
+MULT_REFS = {v: text_mask(Image.open(os.path.join(HERE, 'ref', f'mult_{v}.png'))) for v in MULTS}
+
+
+# ----------------------------------------------------------------- the player
+class Fisher:
+    def __init__(self, ph):
+        self.ph = ph
+        self.st = json.load(open(STATE)) if os.path.exists(STATE) else {'baits': 0}
+        self.caught_baits = 0
+        self.casts = 0
+        self.best, self.start_best, self.gains, self.team_start = {}, {}, {}, None
+        self.rods = None
+        self.debug = bool(os.environ.get('FISH_DEBUG'))
+        self.luck = None           # (thumbnail, level) of the last luck read
+        new = not os.path.exists(LOG)
+        self.log = open(LOG, 'a', newline='')
+        self.w = csv.writer(self.log)
+        if new:
+            self.w.writerow(['time', 'cast_s', 'minigame_s', 'taps', 'mult', 'luck', 'rods', 'species', 'kg', 'popup', 'record'])
+
+    def say(self, msg):
+        print(f'{datetime.now():%H:%M:%S} {msg}', flush=True)
+
+    def save(self):
+        json.dump(self.st, open(STATE, 'w'))
+
+    def tap(self, k, jitter=12):
+        sx, sy = (self.ph.size[0] / REF_W, self.ph.size[1] / REF_H) if self.ph.size else (1, 1)
+        x, y = PT[k]
+        self.ph.tap_at(x * sx, y * sy, jitter)
+
+    def shot(self):
+        return self.ph.shot()
+
+    def wait_for(self, test, timeout, every=0.25):
+        t = time.time()
+        while time.time() - t < timeout:
+            img = self.shot()
+            if test(img):
+                return img
+            time.sleep(every)
+        return None
+
+    def home(self):
+        """get back to the plain fishing screen; None if it can't.
+        Never presses Back or the bottom X blindly: on the fishing screen both leave the event."""
+        for i in range(10):
+            img = self.shot()
+            if on_fishing_screen(img):
+                return img
+            if dimmed(img):
+                self.tap('close', jitter=6)                     # popups: the X sits at the bottom
+            elif i % 2:
+                lines = [l[0].lower() for l in ocr.read(img, fast=True)]
+                if any('push' in l or 'mall' in l for l in lines):  # we're out on the Pinball screen
+                    self.say('back on the Pinball screen: opening the Fishing Contest again')
+                    self.tap('fishing'); time.sleep(3)
+                elif any('reach' in l for l in lines) or any('total value' in l for l in lines):
+                    self.tap('close', jitter=6)                 # Rewards / Collections panel
+            time.sleep(1.5)
+        img = self.shot()
+        img.save(os.path.join(HERE, 'shots', f'fish_unknown_{int(time.time())}.png'))
+        return None
+
+    def mult(self, img):
+        """the multiplier shown, matched against the reference pictures in ref/ (None if no match)"""
+        m = text_mask(box(img, 'mult'))
+        if any(r.shape != m.shape for r in MULT_REFS.values()):
+            return None
+        d = sorted(((r != m).mean(), v) for v, r in MULT_REFS.items())
+        (best, v), (second, _) = d[0], d[1]
+        return v if best < 0.006 and second - best > 0.006 else None
+
+    def set_mult(self, want):
+        for _ in range(len(MULTS) + 3):
+            img = self.shot()
+            if self.mult(img) == want:
+                return True
+            self.tap('mult', jitter=6)
+            time.sleep(0.9)
+        self.say(f'could not set the multiplier to x{want}')
+        return False
+
+    def luck_level(self, img):
+        """the clover's number; opens the Luck panel to read it only when the clover changes"""
+        t = sig(img, 'luck')
+        if self.luck and same(self.luck[0], t):
+            return self.luck[1]
+        lvl, _ = self.luck_panel()
+        self.luck = (t, lvl)
+        return lvl
+
+    def luck_panel(self):
+        """(luck level, rod level) read off the Luck panel"""
+        self.tap('luck'); time.sleep(2)
+        lines = [l[0].lower() for l in ocr.read(self.shot())]
+        self.tap('close'); time.sleep(1.5)
+        lvl = rod = None
+        for l in lines:
+            m = re.search(r'lv\w*\.?\s*(\d)', l)
+            if 'luck' in l and m:
+                lvl = int(m.group(1))
+            if 'fishing rod' in l:
+                rod = next((v for n, v in ROD_LEVEL.items() if n in l), 4)
+        return lvl, rod
+
+    def claim_rewards(self):
+        self.tap('rewards'); time.sleep(2)
+        claimed = 0
+        for _ in range(10):
+            img = self.shot()
+            hits = [l for l in ocr.read(img) if l[0].strip().lower().startswith('claim')]
+            if not hits:
+                break
+            t, x0, y0, x1, y1 = hits[0]
+            self.ph.tap_at((x0 + x1) / 2, (y0 + y1) / 2, 6)
+            claimed += 1
+            time.sleep(2.5)
+            self.confirm_popups()
+        self.close_panel()
+        if claimed:
+            self.say(f'claimed {claimed} reward(s)')
+        return claimed
+
+    def confirm_popups(self):
+        """after a claim: press the green button on any reward pop-up (Claim/Confirm/OK...), else close it,
+        until the Rewards list is back"""
+        for _ in range(6):
+            img = self.shot()
+            lines = ocr.read(img)
+            if any(l[0].lower().startswith('reach') for l in lines) and not dimmed(img):
+                return
+            green = [l for l in lines if l[0].strip(' !.').lower() in CONFIRM_WORDS and green_behind(img, l)]
+            if green:
+                _, x0, y0, x1, y1 = green[0]
+                self.say(f'pressing "{green[0][0]}"')
+                self.ph.tap_at((x0 + x1) / 2, (y0 + y1) / 2, 6)
+            else:
+                img.save(os.path.join(HERE, 'shots', f'fish_reward_{int(time.time())}.png'))
+                self.tap('close', jitter=6)
+            time.sleep(2)
+
+    def close_panel(self):
+        for _ in range(5):
+            self.tap('close', jitter=6); time.sleep(1.5)
+            if on_fishing_screen(self.shot()):
+                return True
+        return False
+
+    def read_collections(self):
+        """{species: best kg} and the Total Value, read off the team's Collections (scrolls through it)"""
+        self.tap('collections'); time.sleep(2.5)
+        best, total = {}, None
+        for _ in range(10):
+            img = self.shot()
+            lines = ocr.read(img)
+            for l in lines:
+                if total is None and 'total value' in l[0].lower():
+                    m = re.search(r'([\d,]{3,})', l[0]); total = int(m.group(1).replace(',', '')) if m else None
+            new = 0
+            for l in lines:
+                name = l[0].strip()
+                if not re.fullmatch(r"[A-Z][A-Za-z' ]{2,}", name) or name in best or 'Total' in name:
+                    continue
+                cx = (l[1] + l[3]) / 2
+                under = [k for k in lines if 'kg' in k[0] and 40 < k[2] - l[2] < 130 and k[1] - 40 < cx < k[3] + 40]
+                if under:
+                    w = kg_of(img, under[0])
+                    if w is not None:
+                        best[name] = w; new += 1
+            if not new or any(l[0].strip() == '???' for l in lines):
+                break
+            w, h = img.size
+            self.ph._run('shell', 'input', 'swipe', str(w // 2), str(int(h * .78)), str(w // 2), str(int(h * .30)), '900')
+            time.sleep(1.5)
+        self.close_panel()
+        return best, total
+
+    def track(self, img, lines):
+        """compare a catch with the team's best for that species; returns a short note"""
+        names = list(self.best)
+        name = None
+        for l in lines:
+            m = difflib.get_close_matches(l[0].strip(), names, n=1, cutoff=0.75)
+            if m:
+                name = m[0]; break
+        kl = next((l for l in lines if 'kg' in l[0]), None)
+        kg = kg_of(img, kl) if kl else None
+        if kl and kg is None:
+            img.save(os.path.join(HERE, 'shots', f'fish_kg_unread_{int(time.time())}.png'))
+        if name is None and not any('rewards' in l[0].lower() for l in lines):
+            img.save(os.path.join(HERE, 'shots', f'fish_noname_{int(time.time())}.png'))
+        if name is None or kg is None:
+            return name or '', kg, ''
+        old = self.best.get(name, 0)
+        if kg > old:
+            self.best[name] = kg
+            self.gains[name] = (self.start_best.get(name, 0), kg)
+            return name, kg, f'IMPROVED {name}: {old:g} -> {kg:g} kg'
+        return name, kg, ''
+
+    def summary(self):
+        if not self.gains:
+            return 'no team records improved yet'
+        parts = [f'{n} {a:g}->{b:g}kg' for n, (a, b) in self.gains.items()]
+        return f'{len(self.gains)} species improved: ' + ', '.join(parts)
+
+    def snapshot(self):
+        self.best, self.team_start = self.read_collections()
+        self.start_best = dict(self.best)
+        self.say(f'Collections: {len(self.best)} species, total value {self.team_start}')
+
+    def finish(self):
+        _, total = self.read_collections()
+        if total is not None and self.team_start is not None:
+            self.say(f'Collections total value {self.team_start:,} -> {total:,} ({total - self.team_start:+,})')
+        self.say(self.summary())
+
+    def rod_level(self):
+        return self.luck_panel()[1]
+
+    def cast(self, mult, luck, rods):
+        """one cast: tap, wait for the bite, reel, play the mini-game, read the catch.
+        Returns the catch text, 'escaped', or None if nothing happened."""
+        if not self.wait_for(lambda i: self.mult(i) == mult, 3, every=0.5):
+            sys.exit(f'Stopped: the multiplier button does not show x{mult}; not casting.')
+        self.tap('cast')
+        t0 = self.t_cast = time.time()
+        self.mg_start = None
+        last = None                      # (time, float x) from the previous bar reading
+        taps = 0
+        while time.time() - t0 < REEL_TIMEOUT + MINIGAME_TIMEOUT:
+            img = self.shot()
+            t = time.time() - CAPTURE_LAG
+            if dimmed(img):
+                return self.read_catch(img, mult, luck, rods, taps)
+            bar = read_bar(img)
+            if bar:
+                self.mg_start = self.mg_start or time.time()
+                x, lo, hi = bar
+                if last and 0.05 < t - last[0] < 0.8 and abs(x - last[1]) > 3:
+                    self.hit(x, 1 if x > last[1] else -1, t, lo, hi)
+                    taps += 1
+                    last = None
+                    time.sleep(0.35)     # let the game react before reading the bar again
+                else:
+                    last = (t, x)
+                continue
+            st = button_state(img)
+            if st == 'reel':
+                self.tap('cast', jitter=8)
+                time.sleep(0.3)
+            elif st == 'ready' and time.time() - t0 > 4:
+                self.say('the fish got away'); self.casts += 1
+                self.record(t0, taps, mult, luck, rods, '', '', 'ESCAPED', '')
+                return 'escaped'
+            else:
+                time.sleep(0.15)
+        return None
+
+    def hit(self, x, d, t, lo, hi):
+        """tap so the float is in the middle of the yellow zone when the game sees the tap"""
+        mid = (lo + hi) / 2
+        a, b = FLOAT_RANGE
+        now = time.time()
+        best = None
+        for i in range(int(0.15 * 1000), int(3.2 * 1000), 5):     # search the next 3 s, from 0.15 s ahead
+            dt = (now - t) + i / 1000 + TAP_LAG
+            p = float_at(x, d, dt, a, b)
+            if abs(p - mid) < (hi - lo) * 0.15:
+                best = i / 1000; break
+        if best is None:
+            best = 0.15
+        time.sleep(best)
+        self.tap('cast', jitter=6)
+        if self.debug:
+            got = read_bar(self.shot())
+            self.say(f'  tap: aimed at {mid:.0f} (zone {lo:.0f}-{hi:.0f}), float now {got[0] if got else "gone"}')
+
+    def record(self, t0, taps, mult, luck, rods, name, kg, catch, rec):
+        now = time.time()
+        mg = round(now - self.mg_start, 1) if self.mg_start else ''
+        self.w.writerow([datetime.now().isoformat(timespec='seconds'), round(now - t0, 1), mg, taps,
+                         mult, luck, rods, name, kg, catch, rec])
+        self.log.flush()
+
+    def read_catch(self, img, mult, luck, rods, taps):
+        lines = ocr.read(img)
+        for _ in range(3):                   # the weight animates in after the name
+            if any('kg' in l[0] for l in lines) or 'rewards' in ' '.join(l[0] for l in lines).lower():
+                break
+            time.sleep(0.5)
+            nxt = self.shot()
+            if not dimmed(nxt):
+                break
+            img, lines = nxt, ocr.read(nxt)
+        catch = ' | '.join(l[0] for l in lines)
+        name, kg, note = self.track(img, lines)
+        if note:
+            self.say(note + '   (' + self.summary() + ')')
+        low = catch.lower()
+        if 'bait' in low:
+            self.caught_baits += 1
+            self.st['baits'] += 1; self.save()
+            img.save(os.path.join(HERE, 'shots', f'fish_bait_{int(time.time())}.png'))
+            self.say(f'BAIT caught! holding {self.st["baits"]}')
+        rec = 'personal' if 'personal' in low else ('team' if 'record' in low else '')
+        self.record(self.t_cast, taps, mult, luck, rods, name, kg, catch[:120], rec)
+        for _ in range(12):                  # small catches close by themselves; records wait for a tap
+            img = self.shot()
+            if on_fishing_screen(img):
+                break
+            if dimmed(img):
+                self.tap('close', jitter=6)
+            time.sleep(0.5)
+        self.casts += 1
+        return catch
+
+    def status(self):
+        img = self.home()
+        if img is None:
+            return None
+        rods = read_int(img, 'rods')
+        if self.rods is not None and (rods is None or not self.rods - 400 <= rods <= self.rods):
+            rods = self.rods                 # misread (a popup over the counter): keep the last good value
+        self.rods = rods
+        return img, rods, self.luck_level(img), self.mult(img)
+
+    def stop_requested(self):
+        p = os.path.join(HERE, STOP_FILE)
+        if os.path.exists(p):
+            os.remove(p); return True
+        return False
+
+
+# ----------------------------------------------------------------- programs
+def run_bait(f, n):
+    """fish at x1 until n baits have been caught this run"""
+    f.say(f'Fishing at x1 until {n} bait(s) are caught. Holding {f.st["baits"]} now.')
+    if not f.set_mult(1):
+        return
+    f.snapshot()
+    while f.caught_baits < n:
+        s = f.status()
+        if s is None:
+            f.say('Stopped: not on the fishing screen (screenshot saved in shots/)'); return
+        img, rods, luck, mult = s
+        if rods is not None and rods < 1:
+            f.finish(); f.say('Out of rods.'); return
+        if mult != 1 and not f.set_mult(1):
+            return
+        if reward_ready(img):
+            f.claim_rewards()
+            continue
+        catch = f.cast(1, luck, rods)
+        f.say(f'#{f.casts} rods {rods} luck {luck}: {catch or "(nothing read)"}')
+        if f.stop_requested():
+            f.say('Stopped by STOP file.'); return
+    f.finish()
+    f.say(f'Done: caught {f.caught_baits} bait(s), holding {f.st["baits"]}.')
+
+
+def run_plan(f):
+    s = f.status()
+    if s is None:
+        f.say('Start on the Fishing Contest screen.'); return
+    _, start_rods, _, _ = s
+    rod = f.rod_level() or 1
+    target = 3 if (start_rods or 0) >= PLAN['gold_rod_from'] else 2
+    big_ok = (start_rods or 0) > PLAN['x1_only_below']
+    f.say(f'Plan: {start_rods} rods, rod level {rod}, x{PLAN["big_mult"]} during bait until rod level {target}'
+          if big_ok else f'Plan: {start_rods} rods, x1 only')
+    f.snapshot()
+    while True:
+        s = f.status()
+        if s is None:
+            f.say('Stopped: not on the fishing screen (screenshot saved in shots/)'); return
+        img, rods, luck, mult = s
+        if rods is not None and rods < 1:
+            f.finish(); f.say('Out of rods.'); return
+        if reward_ready(img):
+            if f.claim_rewards():
+                rod = f.rod_level() or rod
+            continue
+        active = max(0, (luck or rod) - rod)
+        if f.st['baits'] >= PLAN['hold'] and active == 0:
+            f.say(f'holding {f.st["baits"]} baits: dropping {PLAN["hold"]} now')
+            drop_baits(f, PLAN['hold'])
+            continue
+        want = 1
+        if big_ok and rod < target and active >= PLAN['min_active'] and (rods or 0) >= PLAN['big_mult']:
+            want = PLAN['big_mult']
+        if mult != want and not f.set_mult(want):
+            return
+        catch = f.cast(want, luck, rods)
+        f.say(f'#{f.casts} x{want} rods {rods} luck {luck} (bait {active}): {catch or "(nothing read)"}')
+        if f.stop_requested():
+            f.say('Stopped by STOP file.'); return
+
+
+def drop_baits(f, n):
+    """NOT VERIFIED: the bait button hasn't been seen yet. Looks for it by its text and taps it n times."""
+    for _ in range(n):
+        lines = ocr.read(f.shot())
+        hit = next((l for l in lines if 'bait' in l[0].lower()), None)
+        if hit is None:
+            f.shot().save(os.path.join(HERE, 'shots', f'fish_nobait_{int(time.time())}.png'))
+            sys.exit('Stopped: could not find the bait button (screenshot saved). Drop the baits by hand.')
+        _, x0, y0, x1, y1 = hit
+        f.ph.tap_at((x0 + x1) / 2, (y0 + y1) / 2, 6); time.sleep(2)
+        f.home()
+        f.st['baits'] -= 1; f.save()
+
+
+def check(f):
+    img = f.shot()
+    print('button:', button_state(img), '| dimmed:', dimmed(img), '| reward dot:', reward_ready(img))
+    print('rods:', read_int(img, 'rods'), '| luck:', f.luck_level(img), '| mult (OCR):', read_int(img, 'mult'))
+    print('baits held (from fish_state.json):', f.st['baits'])
+
+
+if __name__ == '__main__':
+    args = sys.argv[1:]
+    if not args or args[0] not in ('bait', 'plan', 'check'):
+        sys.exit(__doc__)
+    f = Fisher(Phone())
+    try:
+        if args[0] == 'bait':
+            run_bait(f, int(args[1]) if len(args) > 1 else PLAN['hold'])
+        elif args[0] == 'plan':
+            run_plan(f)
+        else:
+            check(f)
+    except KeyboardInterrupt:
+        f.say('Stopped by you.')

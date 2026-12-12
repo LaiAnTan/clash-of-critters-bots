@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+.serial
+STOP
+fish_state.json
+*.log
+*.csv
+shots/*
+!shots/start.png
+!shots/advance.png
+!shots/artifact.png
+!shots/zobo.png
+!shots/ended.png
+!shots/backpack.png
+!shots/collections.png
+!shots/fish_main.png

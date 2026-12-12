@@ -1,0 +1,579 @@
+#!/usr/bin/env python3
+"""Artifact Adventure auto-player (Clash of Critters) over adb.
+
+Strategy (from the simulation write-up):
+  * play at x1 (set it in game before starting)
+  * at a Zobo: fight if the shown win chance >= FIGHT_BAR (friend bonus is already in it)
+  * if the backpack holds a new team record worth >= MIN_GAIN over the codex,
+    only fight at >= PROTECT_BAR, else retreat (keeps everything, refunds the room)
+
+Usage:
+  python3 bot.py --check          read the current screen once and print what the bot sees
+  python3 bot.py --offline        run the screen reader over shots/*.png (no phone needed)
+  python3 bot.py                  play until torches run out (Ctrl+C to stop)
+  python3 bot.py --max-runs 20    stop after 20 adventures
+"""
+import argparse, csv, difflib, io, os, random, re, shutil, subprocess, sys, time
+from datetime import datetime
+import numpy as np
+from PIL import Image, ImageOps
+import ocr
+
+# ----------------------------------------------------------------- settings
+FIGHT_BAR = 50        # fight at this shown win chance or above (use 60 once torch level is 4+)
+PROTECT_BAR = 90      # bar while carrying a valuable new record
+MIN_GAIN = 500        # a record counts as "valuable" if it beats the codex by this much
+STOP_TORCHES = 1      # stop when torches fall below this
+PACE = (1.2, 2.2)     # seconds between actions (raise to slow it down further)
+CODEX_REFRESH_RUNS = 10   # re-read Collections every N adventures (teammates add records)
+
+# tap points on a 1080x2412 screen; scaled to the real screen size
+REF_W, REF_H = 1080, 2412
+P = dict(start=(580, 2130), collections=(110, 2130), advance=(540, 2060),
+         retreat=(270, 1960), fight=(790, 1960), accept=(540, 2262),
+         cont=(540, 1700), close=(540, 2340))
+
+NAMES = {  # codex names by rarity, as seen in Collections
+    'red': ['Tutankhamun Mask', 'Gold Scarab', 'Sacred Scepter'],
+    'gold': ['Obsidian Cat Statue', 'Heart Pendant', 'Eye of Horus', 'Serpent Bracelet'],
+    'purple': ['Mummeow', 'Lavish Robes', 'Canopic Jar', 'Marked Tablet', 'Majestic Bird', 'Royal Perfume'],
+    'blue': ['Mystic Herbs', 'Choco Coins', 'Djedya See Me', 'Feline Hourglass', 'Clay Bowl',
+             'Papyrus Tapestry', 'Spectral Fesikh'],
+}
+ALL_NAMES = [n for v in NAMES.values() for n in v]
+GAME_PKG = 'com.farlightgames.pgame.gp'
+DISMISS = ('confirm', 'claim', 'collect', 'got it', 'okay', 'ok', 'close', 'continue', 'open another', 'open all', 'skip')  # buttons on reward screens
+UNKNOWN_LIMIT = 8       # unrecognised screens in a row before trying to recover
+MAX_RECOVERIES = 6      # recoveries in a row (back / relaunch) before giving up
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+# ----------------------------------------------------------------- adb
+def find_adb():
+    a = shutil.which('adb') or os.path.expanduser('~/Library/Android/sdk/platform-tools/adb')
+    if not os.path.exists(a):
+        sys.exit('adb not found')
+    return a
+
+
+class Phone:
+    def __init__(self):
+        self.adb = find_adb()
+        sp = os.path.join(HERE, '.serial')
+        self.serial = os.environ.get('SERIAL') or (open(sp).read().strip() if os.path.exists(sp) else None)
+        if not self.serial:
+            sys.exit('No phone chosen yet: run ./capture.sh once first')
+        self.size = None
+
+    def _run(self, *args, **kw):
+        return subprocess.run([self.adb, '-s', self.serial, *args], capture_output=True, timeout=20, **kw)
+
+    def shot(self):
+        r = self._run('exec-out', 'screencap')
+        data = r.stdout
+        try:
+            import struct
+            w, h = struct.unpack('<II', data[:8])
+            hdr = len(data) - w * h * 4            # 12 or 16 bytes depending on Android version
+            if not (0 < w < 5000 and 0 < h < 5000 and hdr in (12, 16)):
+                raise ValueError
+            img = Image.frombuffer('RGBA', (w, h), data[hdr:], 'raw', 'RGBA', 0, 1).convert('RGB')
+        except Exception:                           # fall back to PNG
+            r = self._run('exec-out', 'screencap', '-p')
+            img = Image.open(io.BytesIO(r.stdout)).convert('RGB')
+        self.size = img.size
+        return img
+
+    def _xy(self, key, jitter=14):
+        x, y = P[key]
+        w, h = self.size or (REF_W, REF_H)
+        x = x * w / REF_W + random.uniform(-jitter, jitter)
+        y = y * h / REF_H + random.uniform(-jitter, jitter)
+        return int(x), int(y)
+
+    def tap(self, key):
+        x, y = self._xy(key)
+        self._run('shell', 'input', 'tap', str(x), str(y))
+
+    def tap_at(self, x, y, jitter=10):
+        self._run('shell', 'input', 'tap', str(int(x + random.uniform(-jitter, jitter))),
+                  str(int(y + random.uniform(-jitter, jitter))))
+
+    def swipe_up(self):
+        w, h = self.size or (REF_W, REF_H)
+        self._run('shell', 'input', 'swipe', str(w // 2), str(int(h * .75)), str(w // 2), str(int(h * .30)), '700')
+
+    def back(self):
+        self._run('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+
+    def game_in_front(self):
+        out = self._run('shell', 'dumpsys', 'window').stdout.decode(errors='ignore')
+        return any(GAME_PKG in l for l in out.splitlines() if 'mCurrentFocus' in l)
+
+    def launch_game(self):
+        self._run('shell', 'monkey', '-p', GAME_PKG, '-c', 'android.intent.category.LAUNCHER', '1')
+
+
+# ----------------------------------------------------------------- reading the screen
+def norm(s):
+    return re.sub(r'\s+', ' ', s).strip()
+
+
+def match_name(text, cutoff=0.72):
+    """best codex name contained in a text line (fuzzy), or None"""
+    t = re.sub(r'^[^A-Za-z]*[A-Z]?\s*(?=[A-Z][a-z])', '', norm(text))  # drop grade letter / icon junk
+    best = difflib.get_close_matches(t, ALL_NAMES, n=1, cutoff=cutoff)
+    if best:
+        return best[0]
+    for n in ALL_NAMES:                       # partial (e.g. 'Obsidian Cat Statu')
+        if difflib.SequenceMatcher(None, n.lower(), t.lower()).ratio() > cutoff:
+            return n
+    return None
+
+
+def num(s):
+    s = s.replace('O', '0').replace('o', '0').replace(',', '').replace('.', '')
+    m = re.findall(r'\d{2,6}', s)
+    return int(m[-1]) if m else None
+
+
+def classify(lines):
+    T = ' | '.join(t for t, *_ in lines).lower()
+    if 'in the way' in T or 'win chance' in T.replace(' ', '') or 'winchance' in T.replace(' ', ''):
+        return 'zobo'
+    if 'ended' in T and 'earnings' in T:
+        return 'ended'
+    if 'tap anywhere' in T:
+        return 'popup'
+    if 'records your team' in T or 'total value' in T:
+        return 'collections'
+    if 'adventure stage' in T or ('advance' in T and 'backpack' in T):
+        return 'advance'
+    if 'collections' in T and ('adventure!' in T or 'start' in T):
+        return 'start'
+    return 'unknown'
+
+
+def looks_like_zobo(img):
+    """pixel check: blue Fight button + white button captions (no text recognition needed)"""
+    w, h = img.size
+    px = lambda x, y: img.getpixel((int(x * w / REF_W), int(y * h / REF_H)))
+    r, g, b = px(790, 1960)
+    wr, wg, wb = px(140, 2050)
+    return b > r + 60 and b > 100 and min(wr, wg, wb) > 220
+
+
+def crop_ocr(img, box, invert=False, scale=2):
+    """OCR a region (ref coords) after upscaling; helps the tesseract fallback a lot"""
+    w, h = img.size
+    x0, y0, x1, y1 = box
+    c = img.crop((int(x0 * w / REF_W), int(y0 * h / REF_H), int(x1 * w / REF_W), int(y1 * h / REF_H)))
+    c = c.resize((c.width * scale, c.height * scale))
+    g = ImageOps.grayscale(c)
+    if invert:
+        g = ImageOps.invert(g)
+    return ocr.read(g.convert('RGB'))
+
+
+def yellow_number(img, box):
+    """Gold/red popups print the value in yellow next to a lavender silver icon, which OCR can glue on
+    as a leading '1'. Re-read the value from its yellow pixels only (dark digits on white)."""
+    x0, y0, x1, y1 = box
+    pad = (y1 - y0) * 0.6
+    c = img.crop((int(max(0, x0 - pad)), int(max(0, y0 - pad / 2)), int(x1 + pad), int(y1 + pad / 2)))
+    a = np.asarray(c).astype(int)
+    yellow = (a[..., 0] > 170) & (a[..., 1] > 140) & (a[..., 2] < 110)
+    if yellow.sum() < 30:
+        return None
+    m = Image.fromarray(np.where(yellow, 0, 255).astype('uint8'))
+    m = m.resize((m.width * 2, m.height * 2)).convert('RGB')
+    vals = [num(t) for t, *_ in ocr.read(m)]
+    vals = [v for v in vals if v is not None and v >= 50]
+    return vals[0] if len(vals) == 1 else None
+
+
+def _chance_numbers(text):
+    """'Win chance 55% +8%' / '55+8%' / '55 % + 8 %' -> [55, 8]"""
+    t = text.lower().replace('o', '0').replace(' ', '')
+    t = t[t.find('chance') + 6:] if 'chance' in t else t
+    return [int(x) for x in re.findall(r'\d{1,3}', t)][:2]
+
+
+def _total(nums):
+    if not nums or not 0 < nums[0] <= 100:
+        return None
+    base = nums[0]
+    bonus = nums[1] if len(nums) > 1 and nums[1] in (5, 8, 10) else 0   # friend support +5/+8/+10
+    return min(100, base + bonus)
+
+
+def read_win_chance(img, lines):
+    """total win chance = base + friend-support bonus (shown as e.g. '55% +8%')"""
+    H = img.size[1]
+    for t, x0, y0, x1, y1 in lines:
+        if 'chance' in t.lower().replace(' ', ''):
+            nums = _chance_numbers(t)
+            # bonus may come out as its own text box next to the base number
+            if len(nums) == 1:
+                for u, ux0, uy0, ux1, uy1 in lines:
+                    if u is not t and abs(uy0 - y0) < 80 * H / REF_H and re.fullmatch(r'\+\s*\d{1,2}\s*%?', u.strip()):
+                        nums.append(int(re.search(r'\d+', u).group()))
+            v = _total(nums)
+            if v:
+                return v
+    for t, *_ in crop_ocr(img, (560, 2110, 1040, 2205), invert=True):
+        v = _total(_chance_numbers(t))
+        if v:
+            return v
+    return None
+
+
+def read_stage(lines):
+    for t, *_ in lines:
+        m = re.search(r'stage\s*(\d{1,2})', t.lower())
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def read_torches(img):
+    # under Advance / top-left on start (phone, below the notch) / top-left on start (emulator, no notch)
+    for box in ((440, 2185, 660, 2245), (20, 160, 260, 225), (20, 40, 260, 110)):
+        for t, *_ in crop_ocr(img, box, invert=True):
+            n = num(t)
+            if n is not None:
+                return n
+    return None
+
+
+def read_popup(img, lines):
+    """artifact found popup -> (name, value) or None (chest/buff popups give None).
+    Works for blue/purple (name mid-screen) and gold/red (name near the top, value under the picture)."""
+    W, H = img.size
+    named = [(match_name(t), x0, y0, x1, y1) for t, x0, y0, x1, y1 in lines if y0 > 230 * H / REF_H]
+    named = [n for n in named if n[0]]
+    if not named:
+        return None
+    name, nx0, ny0, nx1, ny1 = named[0]
+    best = None
+    for t, x0, y0, x1, y1 in lines:
+        v = num(t)
+        if v is None or v < 50 or not re.fullmatch(r'[^A-Za-z]*\d[\d,. ]*[^A-Za-z]*', t.strip()):
+            continue
+        cx = (x0 + x1) / 2
+        if y0 >= ny0 and y0 - ny1 < 1200 * H / REF_H and abs(cx - W / 2) < 300 * W / REF_W \
+                and 'stage' not in t.lower():
+            d = y0 - ny1
+            if best is None or d < best[0]:
+                best = (d, v, (x0, y0, x1, y1))
+    if best and rarity(name) in ('gold', 'red'):
+        y = yellow_number(img, best[2])
+        if y is not None:
+            best = (best[0], y)
+    if best is None:   # fall back to OCR of the band under the name
+        for t, *_ in crop_ocr(img, (240, ny1 * REF_H / H, 840, min(REF_H - 300, ny1 * REF_H / H + 1100)), invert=True):
+            v = num(t)
+            if v and v >= 50:
+                best = (0, v); break
+    return (name, best[1]) if best else None
+
+
+def read_codex_page(img, lines):
+    """collections grid -> {name: value}. Values are the 3-5 digit numbers; the name sits just above."""
+    out = {}
+    H = img.size[1]
+    nums = [(num(t), x0, y0, x1, y1) for t, x0, y0, x1, y1 in lines
+            if re.fullmatch(r'[\W_]*[0-9oO,]{3,6}[\W_]*', t.strip())]
+    names = [(match_name(t, 0.6), x0, y0, x1, y1) for t, x0, y0, x1, y1 in lines]
+    names = [n for n in names if n[0]]
+    for v, x0, y0, x1, y1 in nums:
+        if v is None or y0 < 250 * H / REF_H:
+            continue
+        cx = (x0 + x1) / 2
+        cands = [(n, abs((nx0 + nx1) / 2 - cx) + abs(y0 - ny1)) for n, nx0, ny0, nx1, ny1 in names
+                 if 0 < y0 - ny1 < 140 * H / REF_H and abs((nx0 + nx1) / 2 - cx) < 150]
+        if not cands:   # fall back to OCR of the name strip above this number
+            col_x0 = cx - 125
+            for t, *_ in crop_ocr(img, (col_x0 * REF_W / img.size[0], (y0 - 95) * REF_H / H,
+                                        (col_x0 + 250) * REF_W / img.size[0], (y0 - 20) * REF_H / H)):
+                n = match_name(t, 0.6)
+                if n:
+                    cands = [(n, 0)]
+        if cands:
+            n = min(cands, key=lambda c: c[1])[0]
+            out[n] = max(out.get(n, 0), v)
+    return out
+
+
+def rarity(name):
+    for r, ns in NAMES.items():
+        if name in ns:
+            return r
+    return '?'
+
+
+# ----------------------------------------------------------------- bot
+class Bot:
+    def __init__(self, phone, args):
+        self.ph, self.a = phone, args
+        self.codex, self.pack = {}, []
+        self.runs = 0
+        self.codex_at = -1
+        self.last = None
+        self.unread = 0
+        self.codex_start = None
+        self.bot_gain = 0
+        self.mate_gain = 0
+        self.torches = None
+        self.unknown = 0
+        self.recoveries = 0
+        self.log = open(os.path.join(HERE, 'log.csv'), 'a', newline='')
+        self.w = csv.writer(self.log)
+
+    def status(self):
+        if self.codex_start is None:
+            return 'Team score: reading Collections...'
+        now = sum(self.codex.values())
+        return (f'Team score {self.codex_start:,} -> {now:,}  (+{now - self.codex_start:,}: '
+                f'+{self.bot_gain:,} from this bot, +{self.mate_gain:,} from teammates)  '
+                f'| adventures {self.runs} | torches {self.torches if self.torches is not None else "?"}')
+
+    def say(self, *m):
+        sys.stdout.write('\r\033[K')            # clear the status line
+        print(datetime.now().strftime('%H:%M:%S'), *m)
+        sys.stdout.write('\033[1;7m ' + self.status() + ' \033[0m')   # redraw it, highlighted
+        sys.stdout.flush()
+
+    def sleep(self, a=None, b=None):
+        a, b = (a, b) if a is not None else PACE
+        time.sleep(random.uniform(a, b))
+        if random.random() < 0.02:            # occasional longer pause
+            time.sleep(random.uniform(3, 8))
+
+    def look(self, need_detail=True):
+        img = self.ph.shot()
+        lines = ocr.read(img, fast=True)
+        scr = classify(lines)
+        if scr in ('advance', 'unknown') and looks_like_zobo(img):
+            scr = 'zobo'
+        if need_detail and scr in ('popup', 'zobo', 'ended', 'collections', 'unknown'):
+            lines = ocr.read(img)              # accurate pass only for screens it must read closely
+            scr = classify(lines) if scr == 'unknown' else scr
+        return img, lines, scr
+
+    def read_codex(self):
+        self.say('reading Collections...')
+        self.ph.tap('collections'); time.sleep(1.5)
+        merged, last = {}, None
+        for _ in range(4):
+            img, lines, scr = self.look()
+            page = read_codex_page(img, lines)
+            merged.update({k: max(v, merged.get(k, 0)) for k, v in page.items()})
+            if page == last:
+                break
+            last = page
+            self.ph.swipe_up(); time.sleep(1.0)
+        self.ph.tap('close'); time.sleep(1.2)
+        before = sum(self.codex.values())
+        for k, v in merged.items():
+            self.codex[k] = max(self.codex.get(k, 0), v)
+        if self.codex_start is None:
+            self.codex_start = sum(self.codex.values())
+        else:
+            self.mate_gain += sum(self.codex.values()) - before
+        missing = [n for n in ALL_NAMES if n not in self.codex]
+        self.say(f'codex: {len(self.codex)} artifacts, total {sum(self.codex.values())}'
+                 + (f' | not read: {", ".join(missing)}' if missing else ''))
+
+    NON_ARTIFACT = ('chest', 'pinball', 'torch', 'buff', 'rule of', 'golden touch', 'divine', 'protection',
+                    'candy', 'capsule', 'bento', 'wishbox', 'glitter', 'obtained', 'reward')
+
+    def read_popup_sure(self, img, lines):
+        """Read an artifact popup until the same name+value is read twice in a row (values can animate).
+        Returns ((name, value) | None, kind-of-other-popup | None, last image)."""
+        prev = None
+        for _ in range(8):
+            got = read_popup(img, lines)
+            if got and got == prev:
+                return got, None, img
+            if not got:
+                text = ' '.join(t for t, *_ in lines).lower()
+                kind = next((k for k in self.NON_ARTIFACT if k in text), None)
+                if kind and not any(match_name(t) for t, *_ in lines):
+                    return None, kind, img
+            prev = got
+            time.sleep(0.6)
+            img, lines, scr = self.look()
+            if scr != 'popup':
+                break
+        return (prev, None, img) if prev else (None, None, img)
+
+    def wait_result(self, stage, timeout=6):
+        """after Advance, wait until the room's result (popup / Zobo / next stage) is on screen"""
+        end = time.time() + timeout
+        while time.time() < end:
+            time.sleep(0.4)
+            img, lines, scr = self.look(need_detail=False)
+            if scr in ('popup', 'zobo', 'ended') or (scr == 'advance' and read_stage(lines) != stage):
+                return
+
+    def record_gain(self):
+        if self.codex_start is None:     # restarted mid-adventure: codex not read yet, records unknown
+            return {}
+        best = {}
+        for n, v in self.pack:
+            if v > self.codex.get(n, 0) and v > best.get(n, 0):
+                best[n] = v
+        return {n: v - self.codex.get(n, 0) for n, v in best.items()}
+
+    def decide(self, p, stage):
+        gains = self.record_gain()
+        big = {n: g for n, g in gains.items() if g >= MIN_GAIN}
+        bar = PROTECT_BAR if big else FIGHT_BAR
+        fight = p >= bar
+        why = (f'protecting {", ".join(f"{n} +{g}" for n, g in big.items())}' if big else 'no valuable record in pack')
+        return fight, bar, why
+
+    def step(self):
+        img, lines, scr = self.look()
+        for t, x0, y0, x1, y1 in lines:
+            if 'claim now' in t.lower().replace('  ', ' '):
+                self.say('"Claim now" on screen -> tapping it')
+                self.ph.tap_at((x0 + x1) / 2, (y0 + y1) / 2)
+                time.sleep(1.5)
+                return True
+        if scr == 'unknown':
+            for t, x0, y0, x1, y1 in lines:
+                if norm(t).lower().strip(' !.') in DISMISS:
+                    self.say(f'"{norm(t)}" on an unrecognised screen -> tapping it')
+                    self.ph.tap_at((x0 + x1) / 2, (y0 + y1) / 2)
+                    time.sleep(1.5)
+                    return True
+            self.unknown += 1
+            if self.unknown >= UNKNOWN_LIMIT:
+                fn = os.path.join(HERE, 'shots', f'unknown_{int(time.time())}.png'); img.save(fn)
+                self.unknown = 0
+                self.recoveries += 1
+                if self.recoveries > MAX_RECOVERIES:
+                    self.say(f'Stopped: could not get back to the event after {MAX_RECOVERIES} tries (saved {fn})')
+                    return False
+                if not self.ph.game_in_front():
+                    self.say(f'game not in front -> relaunching it (saved {os.path.basename(fn)})')
+                    self.ph.launch_game(); time.sleep(20)
+                else:
+                    self.say(f'screen not recognised -> pressing back (saved {os.path.basename(fn)})')
+                    self.ph.back(); time.sleep(2)
+                return True
+            time.sleep(1.2); return True
+        self.unknown = 0
+        self.recoveries = 0
+
+        if scr == 'start':
+            t = read_torches(img); self.torches = t
+            if t is not None and t < STOP_TORCHES:
+                self.say(f'Stopped: {t} torches left'); return False
+            if self.a.max_runs and self.runs >= self.a.max_runs:
+                self.say(f'Stopped after {self.runs} adventures'); return False
+            if self.codex_at < 0 or self.runs - self.codex_at >= CODEX_REFRESH_RUNS:
+                self.read_codex(); self.codex_at = self.runs; return True
+            self.pack = []
+            self.say(f'start adventure #{self.runs + 1} (torches {t})')
+            self.ph.tap('start')
+        elif scr == 'advance':
+            t = read_torches(img); self.torches = t if t is not None else self.torches
+            if t is not None and t < STOP_TORCHES:
+                self.say(f'Stopped: {t} torches left'); return False
+            self.ph.tap('advance')
+            self.wait_result(read_stage(lines))
+        elif scr == 'popup':
+            got, kind, img = self.read_popup_sure(img, lines)
+            if got:
+                n, v = got
+                if rarity(n) == 'red' or v > self.codex.get(n, 0):   # keep evidence for reds and records
+                    img.save(os.path.join(HERE, 'shots', f'{rarity(n)}_{n.replace(" ", "_")}_{v}_{int(time.time())}.png'))
+                self.pack.append(got)
+                rec = v - self.codex.get(n, 0)
+                self.say(f'found {n} ({rarity(n)}) {v}' + (f'  ** record +{rec}' if self.codex and rec > 0 else ''))
+                self.w.writerow([datetime.now().isoformat(), 'found', '', n, rarity(n), v, rec if rec > 0 else 0]); self.log.flush()
+            elif kind:
+                self.say(f'{kind} popup')
+            else:
+                fn = os.path.join(HERE, 'shots', f'popup_unread_{int(time.time())}.png'); img.save(fn)
+                self.say(f'Stopped: could not read this popup after several tries (saved {os.path.basename(fn)}). '
+                         'Tap it away yourself and send me the screenshot.')
+                return False
+            self.ph.tap('cont')
+            time.sleep(0.8)
+        elif scr == 'zobo':
+            p = read_win_chance(img, lines)
+            for _ in range(5):
+                if p is not None: break
+                time.sleep(0.8); img, lines, _s = self.look(); p = read_win_chance(img, lines)
+            stage = read_stage(lines)
+            if p is None:
+                fn = os.path.join(HERE, 'shots', f'zobo_unread_{int(time.time())}.png'); img.save(fn)
+                self.say(f'Stopped: could not read the win chance (saved {os.path.basename(fn)}). Decide this one yourself.')
+                return False
+            fight, bar, why = self.decide(p, stage)
+            self.say(f'stage {stage} Zobo {p}% (bar {bar}) -> {"FIGHT" if fight else "RETREAT"} [{why}]')
+            self.w.writerow([datetime.now().isoformat(), 'zobo', stage, p, bar, 'fight' if fight else 'retreat', why]); self.log.flush()
+            self.last = 'fight' if fight else 'retreat'
+            self.ph.tap(self.last)
+        elif scr == 'ended':
+            if self.last == 'retreat':          # retreat keeps everything
+                banked = list(self.pack)
+            else:                                # lost a fight: keep only values still shown
+                kept = {num(t) for t, *_ in lines + crop_ocr(img, (0, 680, 1080, 1500), invert=True)}
+                banked = [(n, v) for n, v in self.pack if v in kept]
+            for n, v in banked if self.codex_start is not None else []:
+                if v > self.codex.get(n, 0):
+                    self.bot_gain += v - self.codex.get(n, 0)
+                    self.say(f'NEW TEAM RECORD banked: {n} {self.codex.get(n, 0)} -> {v} (+{v - self.codex.get(n, 0)})')
+                    self.codex[n] = v
+            m = re.search(r'earnings\D*(\d[\d,]*)', ' '.join(t for t, *_ in lines).lower())
+            self.runs += 1
+            self.say(f'adventure #{self.runs} ended, silver {m.group(1) if m else "?"}; codex total now {sum(self.codex.values())}')
+            self.w.writerow([datetime.now().isoformat(), 'ended', '', '', '', m.group(1) if m else '', len(banked)]); self.log.flush()
+            self.pack = []
+            self.ph.tap('accept')
+        elif scr == 'collections':
+            self.ph.tap('close')
+        self.sleep()
+        return True
+
+
+def offline():
+    d = os.path.join(HERE, 'shots')
+    for f in sorted(os.listdir(d)):
+        if not f.endswith('.png'): continue
+        img = Image.open(os.path.join(d, f)).convert('RGB')
+        lines = ocr.read(img); scr = classify(lines)
+        extra = ''
+        if scr == 'zobo': extra = f'win {read_win_chance(img, lines)}%, stage {read_stage(lines)}'
+        if scr == 'popup': extra = str(read_popup(img, lines))
+        if scr in ('advance', 'start'): extra = f'torches {read_torches(img)}'
+        if scr == 'collections': extra = str(read_codex_page(img, lines))
+        print(f'{f:22s} -> {scr:12s} {extra}')
+
+
+if __name__ == '__main__':
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--check', action='store_true')
+    ap.add_argument('--offline', action='store_true')
+    ap.add_argument('--max-runs', type=int, default=0)
+    a = ap.parse_args()
+    if a.offline:
+        offline(); sys.exit()
+    ph = Phone()
+    if a.check:
+        img, lines = ph.shot(), None
+        lines = ocr.read(img); print('screen:', classify(lines))
+        sys.exit()
+    bot = Bot(ph, a)
+    print('Make sure the event screen is open and the multiplier is set to 1x. Ctrl+C to stop.')
+    try:
+        while bot.step():
+            pass
+    except KeyboardInterrupt:
+        bot.say('Stopped by you.')
+    print()
