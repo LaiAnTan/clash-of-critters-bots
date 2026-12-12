@@ -17,7 +17,7 @@ from team import Link, drop_count, load_team
 
 # ----------------------------------------------------------------- settings
 REF_W, REF_H = 1080, 2400          # tap points and boxes below are on this screen size
-PT = dict(fishing=(980, 580), pinball_tab=(970, 2300), offer_close=(1003, 338), collections=(110, 2130), cast=(540, 2050), mult=(735, 1965), luck=(110, 1940), rewards=(960, 2130), close=(540, 2300),
+PT = dict(fishing=(980, 580), dismiss=(540, 230), pinball_tab=(970, 2300), offer_close=(1003, 338), collections=(110, 2130), cast=(540, 2050), mult=(735, 1965), luck=(110, 1940), rewards=(960, 2130), close=(540, 2300),
           bait=(965, 1950))     # bait button above Rewards; only there while holding baits
 BOX = dict(rods=(495, 2165, 650, 2245), mult=(680, 1910, 800, 2020), luck=(50, 1880, 175, 2000),
            button=(420, 1940, 660, 2170), sky=(0, 300, 1080, 700),
@@ -251,7 +251,7 @@ class Fisher:
                 if 'purchase' in text or 'only buy' in text:
                     self.tap('offer_close')                     # shop offer: its X is top right; never buy
                 else:
-                    self.tap('close', jitter=6)                 # popups: the X sits at the bottom
+                    self.dismiss()
             else:
                 lines = [l[0].lower() for l in ocr.read(img, fast=True)]
                 if any('push' in l or 'mall' in l for l in lines):  # the Pinball screen
@@ -293,6 +293,17 @@ class Fisher:
         lvl, _ = self.luck_panel()
         self.luck = (t, lvl)
         return lvl
+
+    def dismiss(self, attempts=3):
+        """close a popup by tapping the dim area at the top, never the bottom: the event's own X sits there,
+        so if the popup closes by itself just before a tap, a bottom tap would leave for Pinball.
+        Top of the fishing screen is empty sky. The bottom X only if the popup is still up on a fresh look."""
+        for _ in range(attempts):
+            self.tap('dismiss', jitter=10); time.sleep(0.8)
+            if not dimmed(self.shot()):
+                return
+        if dimmed(self.shot()):
+            self.tap('close', jitter=6)
 
     def luck_panel(self):
         """(luck level, rod level) read off the Luck panel"""
@@ -513,7 +524,7 @@ class Fisher:
             if on_fishing_screen(img):
                 break
             if dimmed(img):
-                self.tap('close', jitter=6)
+                self.dismiss()
             time.sleep(0.5)
         self.casts += 1
         return catch
