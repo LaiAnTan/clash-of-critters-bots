@@ -42,6 +42,7 @@ CAPTURE_LAG = 0.25        # s between the frame being captured and screencap ret
 TAP_LAG = 0.05            # s between sending a tap and the game seeing it (calibrate)
 MINIGAME_TIMEOUT = 35     # the mini-game's own timer is 30 s
 REEL_TIMEOUT = 40         # seconds to wait for a bite
+SUSPECT_JUMP = 5          # a catch this many times the team record is treated as a misread
 DROP_PREP = 15            # s before a team drop: stop casting and wait for the agreed time
 PRETEND_DROP = os.environ.get('FISH_PRETEND_DROP') == '1'   # count drops without tapping (testing)
 STOP_FILE = 'STOP'        # create this file in the project folder to stop after the current cast
@@ -83,7 +84,8 @@ def kg_of(img, line):
         if c and start is None: start = i
         if not c and start is not None: runs.append((start, i)); start = None
     cut = int(x0)
-    if runs and 18 <= runs[0][1] - runs[0][0] <= 70 and len(runs) > 1:
+    h = y1 - y0                                   # the icon is about 0.6 x the line height wide
+    if runs and 0.3 * h <= runs[0][1] - runs[0][0] <= 1.1 * h and len(runs) > 1:
         cut = left + runs[1][0] - 4
     crop = img.crop((cut, int(y0 - 4), int(x1 + 10), int(y1 + 4)))
     txt = ' '.join(l[0] for l in ocr.read(ImageOps.expand(crop.resize((crop.width * 2, crop.height * 2)), 20)))
@@ -361,6 +363,9 @@ class Fisher:
         if name is None or kg is None:
             return name or '', kg, ''
         old = self.best.get(name, 0)
+        if old >= 1 and kg > old * SUSPECT_JUMP:     # e.g. the weight icon read as a leading digit
+            img.save(os.path.join(HERE, 'shots', f'fish_kg_suspect_{int(time.time())}.png'))
+            return name, kg, f'IGNORED {name} {kg:g} kg: more than {SUSPECT_JUMP}x the record ({old:g} kg), probably misread'
         if kg > old:
             self.best[name] = kg
             self.gains[name] = (self.start_best.get(name, 0), kg)
