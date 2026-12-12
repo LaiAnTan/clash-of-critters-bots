@@ -2,7 +2,6 @@
 __pycache__/
 .serial
 STOP
-fish_state.json
 *.log
 *.csv
 shots/*

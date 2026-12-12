@@ -34,7 +34,6 @@ Some teammates run the fishing bot; others play by hand. All are on Macs, joined
 ```mermaid
 flowchart LR
   B[fish.py] -- screenshots, taps --> E[Emulator + game]
-  B -- held count --> S[(fish_state.json)]
 ```
 
 Each bot knows only its own held baits. Teammates agree on drops in the game's chat.
@@ -61,7 +60,7 @@ Every peer talks to every other peer directly. There's no server. The same peer 
 
 | Component | Owns | Talks to |
 |---|---|---|
-| Bot | its screen readings, its held count (`fish_state.json`), carrying out its part of a drop | its peer link, the game |
+| Bot | its screen readings, its held count (read from the bait button), carrying out its part of a drop | its peer link, the game |
 | Member app | the held count its player types in, showing drop calls, Mac notifications | its peer link, the player |
 | Peer link | sending and receiving messages, the team view (who's online, what each holds), and, when it is the leader, running drop calls | the other peer links |
 | Team file | who is on the team and the team key | read by every peer at start |
@@ -110,7 +109,7 @@ How the leader builds the plan:
 
 ### Data
 
-Nothing new is stored. Held counts stay in `fish_state.json` (bots) and in memory for the member app (the player types the current number when it starts). The team view is in memory and rebuilt from `hello` messages within 15 s of a restart.
+Nothing new is stored. Bots read their held count from the bait button on screen and in memory for the member app (the player types the current number when it starts). The team view is in memory and rebuilt from `hello` messages within 15 s of a restart.
 
 `team.json`:
 ```json
@@ -384,3 +383,4 @@ Built as one PR at the user's request.
 - 2026-12-12: architecture approved with all recommendations. Program design drafted.
 - 2026-12-12: program design approved; built in one PR. Changes found while building: the leader waits 2 hellos after starting before calling (so it has heard everyone); the end-of-event rule tops up to 4 rather than needing 0 active; the drop amount is one shared rule (`drop_count`) used by the bot and the tests; `team.json` gains `event_ends`; `.me` stores which teammate a Mac is.
 - 2026-12-12: added teammates outside the system (no app, or forgetting `+`): top-up calls, a cap check before dropping, a stricter missed-go check, and a guarantee that the link can't crash the bot.
+- 2026-12-12: held baits are read from the bait button above Rewards (catch popups never say "bait", so two baits were missed); `fish_state.json` removed. Drop taps that button.

@@ -7,7 +7,7 @@
 
 Start on the Fishing Contest screen.
 """
-import csv, difflib, json, os, re, sys, time
+import csv, difflib, os, re, sys, time
 from datetime import datetime
 import numpy as np
 from PIL import Image, ImageOps
@@ -17,9 +17,11 @@ from team import Link, drop_count, load_team
 
 # ----------------------------------------------------------------- settings
 REF_W, REF_H = 1080, 2400          # tap points and boxes below are on this screen size
-PT = dict(fishing=(980, 580), collections=(110, 2130), cast=(540, 2050), mult=(735, 1965), luck=(110, 1940), rewards=(960, 2130), close=(540, 2300))
+PT = dict(fishing=(980, 580), collections=(110, 2130), cast=(540, 2050), mult=(735, 1965), luck=(110, 1940), rewards=(960, 2130), close=(540, 2300),
+          bait=(965, 1950))     # bait button above Rewards; only there while holding baits
 BOX = dict(rods=(495, 2165, 650, 2245), mult=(680, 1910, 800, 2020), luck=(50, 1880, 175, 2000),
-           button=(420, 1940, 660, 2170), sky=(0, 300, 1080, 700))
+           button=(420, 1940, 660, 2170), sky=(0, 300, 1080, 700),
+           bait=(890, 1965, 1040, 2035))   # the count under the bait button
 CONFIRM_WORDS = ('claim', 'confirm', 'ok', 'okay', 'collect', 'got it', 'continue', 'receive')  # green buttons it may press
 REWARD_DOT = (1035, 2065)          # red dot on the Rewards button when something can be claimed
 MULTS = [1, 2, 3, 5, 10, 20, 50, 100, 200]   # order the multiplier button cycles through
@@ -44,10 +46,9 @@ MINIGAME_TIMEOUT = 35     # the mini-game's own timer is 30 s
 REEL_TIMEOUT = 40         # seconds to wait for a bite
 SUSPECT_JUMP = 5          # a catch this many times the team record is treated as a misread
 DROP_PREP = 15            # s before a team drop: stop casting and wait for the agreed time
-PRETEND_DROP = os.environ.get('FISH_PRETEND_DROP') == '1'   # count drops without tapping (testing)
+PRETEND_DROP = os.environ.get('FISH_PRETEND_DROP') == '1'   # pretend to drop without tapping (testing)
 STOP_FILE = 'STOP'        # create this file in the project folder to stop after the current cast
 HERE = os.path.dirname(os.path.abspath(__file__))
-STATE = os.path.join(HERE, 'fish_state.json')    # baits held, carried between runs
 LOG = os.path.join(HERE, 'fish_log.csv')
 
 
@@ -188,8 +189,8 @@ MULT_REFS = {v: text_mask(Image.open(os.path.join(HERE, 'ref', f'mult_{v}.png'))
 class Fisher:
     def __init__(self, ph):
         self.ph = ph
-        self.st = json.load(open(STATE)) if os.path.exists(STATE) else {'baits': 0}
-        self.caught_baits = 0
+        self.baits = 0             # baits held, read from the bait button on every status()
+        self.pretend_dropped = 0
         self.casts = 0
         self.best, self.start_best, self.gains, self.team_start = {}, {}, {}, None
         self.rods = None
@@ -203,9 +204,6 @@ class Fisher:
 
     def say(self, msg):
         print(f'{datetime.now():%H:%M:%S} {msg}', flush=True)
-
-    def save(self):
-        json.dump(self.st, open(STATE, 'w'))
 
     def tap(self, k, jitter=12):
         sx, sy = (self.ph.size[0] / REF_W, self.ph.size[1] / REF_H) if self.ph.size else (1, 1)
@@ -485,11 +483,6 @@ class Fisher:
         if note:
             self.say(note + '   (' + self.summary() + ')')
         low = catch.lower()
-        if 'bait' in low:
-            self.caught_baits += 1
-            self.st['baits'] += 1; self.save()
-            img.save(os.path.join(HERE, 'shots', f'fish_bait_{int(time.time())}.png'))
-            self.say(f'BAIT caught! holding {self.st["baits"]}')
         rec = 'personal' if 'personal' in low else ('team' if 'record' in low else '')
         self.record(self.t_cast, taps, mult, luck, rods, name, kg, catch[:120], rec)
         for _ in range(12):                  # small catches close by themselves; records wait for a tap
@@ -510,6 +503,7 @@ class Fisher:
         if self.rods is not None and (rods is None or not self.rods - 400 <= rods <= self.rods):
             rods = self.rods                 # misread (a popup over the counter): keep the last good value
         self.rods = rods
+        self.baits = (read_int(img, 'bait') or 0) - self.pretend_dropped
         return img, rods, self.luck_level(img), self.mult(img)
 
     def stop_requested(self):
@@ -521,16 +515,25 @@ class Fisher:
 
 # ----------------------------------------------------------------- programs
 def run_bait(f, n):
-    """fish at x1 until n baits have been caught this run"""
-    f.say(f'Fishing at x1 until {n} bait(s) are caught. Holding {f.st["baits"]} now.')
+    """fish at x1 until n more baits are held than at the start"""
     if not f.set_mult(1):
         return
     f.snapshot()
-    while f.caught_baits < n:
+    start = None
+    while True:
         s = f.status()
         if s is None:
             f.say('Stopped: not on the fishing screen (screenshot saved in shots/)'); return
         img, rods, luck, mult = s
+        if start is None:
+            start = held = f.baits
+            f.say(f'Fishing at x1 until {n} bait(s) are caught. Holding {held} now.')
+        if f.baits > held:
+            f.say(f'BAIT caught! holding {f.baits}')
+            img.save(os.path.join(HERE, 'shots', f'fish_bait_{int(time.time())}.png'))
+        held = f.baits
+        if held - start >= n:
+            break
         if rods is not None and rods < 1:
             f.finish(); f.say('Out of rods.'); return
         if mult != 1 and not f.set_mult(1):
@@ -543,7 +546,7 @@ def run_bait(f, n):
         if f.stop_requested():
             f.say('Stopped by STOP file.'); return
     f.finish()
-    f.say(f'Done: caught {f.caught_baits} bait(s), holding {f.st["baits"]}.')
+    f.say(f'Done: caught {held - start} bait(s), holding {held}.')
 
 
 def run_plan(f, link=None):
@@ -572,7 +575,7 @@ def run_plan(f, link=None):
             continue
         active = max(0, (luck or rod) - rod)
         if link:
-            link.report(f.st['baits'], active)
+            link.report(f.baits, active)
             order = order or link.order()
             line = link.team_line()
             if line != last_line:
@@ -583,8 +586,8 @@ def run_plan(f, link=None):
             order = None
             continue
         solo = link is None or (link.alone() and not link.holding())
-        if solo and f.st['baits'] >= PLAN['hold'] and active == 0:
-            f.say(f'holding {f.st["baits"]} baits: dropping {PLAN["hold"]} now (solo)')
+        if solo and f.baits >= PLAN['hold'] and active == 0:
+            f.say(f'holding {f.baits} baits: dropping {PLAN["hold"]} now (solo)')
             drop_baits(f, PLAN['hold'])
             continue
         want = 1
@@ -603,30 +606,26 @@ def carry_out(f, order, rod):
     time.sleep(max(0, order.drop_at - time.monotonic()))
     s = f.status()
     active = max(0, ((s[2] if s else None) or rod) - rod)
-    n = drop_count(order, active, f.st['baits'], PLAN['hold'])
+    n = drop_count(order, active, f.baits, PLAN['hold'])
     if n < order.count:
         f.say(f'TEAM: call {order.call_id}: {active} active now, dropping {n} of {order.count}')
     return drop_baits(f, n) if n > 0 else 0
 
 
 def drop_baits(f, n):
-    """Drop n baits; returns how many were dropped. FISH_PRETEND_DROP=1 only updates the count (for testing).
-    NOT VERIFIED: the bait button hasn't been seen yet. Looks for it by its text and taps it."""
+    """Drop n baits by tapping the bait button above Rewards; returns how many were dropped (checked by the
+    count going down). FISH_PRETEND_DROP=1 only pretends. NOT VERIFIED: a drop hasn't been tried yet."""
     if PRETEND_DROP:
-        f.st['baits'] -= n; f.save()
-        f.say(f'PRETEND drop of {n} bait(s); holding {f.st["baits"]}')
+        f.pretend_dropped += n; f.baits -= n
+        f.say(f'PRETEND drop of {n} bait(s); holding {f.baits}')
         return n
     for i in range(n):
-        lines = ocr.read(f.shot())
-        hit = next((l for l in lines if 'bait' in l[0].lower()), None)
-        if hit is None:
-            f.shot().save(os.path.join(HERE, 'shots', f'fish_nobait_{int(time.time())}.png'))
-            f.say('Could not find the bait button (screenshot saved). Drop the baits by hand.')
+        before = f.baits
+        f.tap('bait', jitter=6); time.sleep(2)
+        if f.status() is None or f.baits >= before:
+            f.shot().save(os.path.join(HERE, 'shots', f'fish_nodrop_{int(time.time())}.png'))
+            f.say(f'Tapped the bait button but the count stayed at {before} (screenshot saved). Drop by hand.')
             return i
-        _, x0, y0, x1, y1 = hit
-        f.ph.tap_at((x0 + x1) / 2, (y0 + y1) / 2, 6); time.sleep(2)
-        f.home()
-        f.st['baits'] -= 1; f.save()
     return n
 
 
@@ -636,7 +635,7 @@ def check(f):
     if not on_fishing_screen(img):
         print('(not idle on the fishing screen: rods, luck and multiplier are hidden mid-cast or behind a popup)')
     print('rods:', read_int(img, 'rods'), '| luck:', f.luck_level(img), '| mult (OCR):', read_int(img, 'mult'))
-    print('baits held (from fish_state.json):', f.st['baits'])
+    print('baits held:', read_int(img, 'bait') or 0)
 
 
 if __name__ == '__main__':

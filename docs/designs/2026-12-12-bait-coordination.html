@@ -104,8 +104,7 @@ input[type=checkbox] { margin-right: 0.4rem; }
 </ul>
 <h3 id="today">Today</h3>
 <pre class="mermaid">flowchart LR
-  B[fish.py] -- screenshots, taps --&gt; E[Emulator + game]
-  B -- held count --&gt; S[(fish_state.json)]</pre>
+  B[fish.py] -- screenshots, taps --&gt; E[Emulator + game]</pre>
 <p>Each bot knows only its own held baits. Teammates agree on drops in the game's chat.</p>
 <h3 id="after">After</h3>
 <pre class="mermaid">flowchart LR
@@ -133,7 +132,7 @@ input[type=checkbox] { margin-right: 0.4rem; }
 <tbody>
 <tr>
 <td>Bot</td>
-<td>its screen readings, its held count (<code>fish_state.json</code>), carrying out its part of a drop</td>
+<td>its screen readings, its held count (read from the bait button), carrying out its part of a drop</td>
 <td>its peer link, the game</td>
 </tr>
 <tr>
@@ -223,7 +222,7 @@ input[type=checkbox] { margin-right: 0.4rem; }
 <li>The ack timeout is 10 s for bots and 90 s for hand players.</li>
 </ul>
 <h3 id="data">Data</h3>
-<p>Nothing new is stored. Held counts stay in <code>fish_state.json</code> (bots) and in memory for the member app (the player types the current number when it starts). The team view is in memory and rebuilt from <code>hello</code> messages within 15 s of a restart.</p>
+<p>Nothing new is stored. Bots read their held count from the bait button on screen and in memory for the member app (the player types the current number when it starts). The team view is in memory and rebuilt from <code>hello</code> messages within 15 s of a restart.</p>
 <p><code>team.json</code>:</p>
 <pre><code class="language-json">{ &quot;key&quot;: &quot;long random string&quot;, &quot;port&quot;: 47474,
   &quot;members&quot;: [ { &quot;name&quot;: &quot;laian&quot;, &quot;host&quot;: &quot;laian-mac&quot; }, { &quot;name&quot;: &quot;jy06&quot;, &quot;host&quot;: &quot;jy-macbook&quot; } ] }
@@ -628,6 +627,7 @@ def drop_baits(f: Fisher, n: int, pretend: bool = False) -&gt; int   # returns b
 <li>2026-12-12: architecture approved with all recommendations. Program design drafted.</li>
 <li>2026-12-12: program design approved; built in one PR. Changes found while building: the leader waits 2 hellos after starting before calling (so it has heard everyone); the end-of-event rule tops up to 4 rather than needing 0 active; the drop amount is one shared rule (<code>drop_count</code>) used by the bot and the tests; <code>team.json</code> gains <code>event_ends</code>; <code>.me</code> stores which teammate a Mac is.</li>
 <li>2026-12-12: added teammates outside the system (no app, or forgetting <code>+</code>): top-up calls, a cap check before dropping, a stricter missed-go check, and a guarantee that the link can't crash the bot.</li>
+<li>2026-12-12: held baits are read from the bait button above Rewards (catch popups never say "bait", so two baits were missed); <code>fish_state.json</code> removed. Drop taps that button.</li>
 </ul>
 </main>
 </div>
