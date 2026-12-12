@@ -101,13 +101,13 @@ Open Pinball → the fish icon in the right column, so the Fishing Contest scree
 **What it does each cast:**
 - Checks the multiplier coin matches the plan before casting, and refuses to cast if it can't confirm it.
 - Taps when the fish bites. If the reel-in mini-game starts, it tracks the float (it bounces at a steady speed), predicts when it will be inside the yellow zone, and taps then. The zone moves after each hit, so it repeats until the fish is landed.
-- Reads the catch popup: species and weight. At the start it reads the team's Collections (best weight per species and the total value), and logs every catch that beats a team record.
+- Reads the catch popup: species and weight. At the start it reads the team's Collections (best weight per species and the total value), and logs every catch that beats a team record. A catch more than 5x the team record is treated as a misread: logged as IGNORED, with the popup saved to `shots/`.
 - Claims rewards when the red dot shows, pressing only green buttons labelled Claim, Confirm, OK and similar. Shop buttons with prices are never pressed.
 - If it ends up on the Pinball screen, it goes back into the Fishing Contest.
 
 **Files it writes:** `fish_log.csv` (one row per cast: time, cast and mini-game seconds, taps, multiplier, luck, rods, species, kg, record), `fish_state.json` (baits held), and screenshots in `shots/` when something can't be read.
 
-**Tunable numbers** are at the top of `fish.py`: `PLAN` (multiplier and thresholds), mini-game timing (`FLOAT_SPEED`, `CAPTURE_LAG`, `TAP_LAG`), and tap positions.
+**Tunable numbers** are at the top of `fish.py`: `PLAN` (multiplier and thresholds), mini-game timing (`FLOAT_SPEED`, `CAPTURE_LAG`, `TAP_LAG`), `SUSPECT_JUMP` (the misread guard), and tap positions.
 
 **Not verified yet:** dropping baits (`drop_baits`). The bait button hasn't been seen on screen yet. If the bot can't find it, it says so, saves a screenshot and reports 0 dropped. Set `FISH_PRETEND_DROP=1` to test drops without tapping (it only updates the count).
 
