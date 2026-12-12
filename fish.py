@@ -17,7 +17,7 @@ from team import Link, drop_count, load_team
 
 # ----------------------------------------------------------------- settings
 REF_W, REF_H = 1080, 2400          # tap points and boxes below are on this screen size
-PT = dict(fishing=(980, 580), dismiss=(540, 230), pinball_tab=(970, 2300), offer_close=(1003, 338), collections=(110, 2130), cast=(540, 2050), mult=(735, 1965), luck=(110, 1940), rewards=(960, 2130), close=(540, 2300),
+PT = dict(dismiss=(540, 230), pinball_tab=(970, 2300), offer_close=(1003, 338), collections=(110, 2130), cast=(540, 2050), mult=(735, 1965), luck=(110, 1940), rewards=(960, 2130), close=(540, 2300),
           bait=(965, 1950))     # bait button above Rewards; only there while holding baits
 BOX = dict(rods=(495, 2165, 650, 2245), mult=(680, 1910, 800, 2020), luck=(50, 1880, 175, 2000),
            button=(420, 1940, 660, 2170), sky=(0, 300, 1080, 700),
@@ -44,6 +44,9 @@ CAPTURE_LAG = 0.25        # s between the frame being captured and screencap ret
 TAP_LAG = 0.05            # s between sending a tap and the game seeing it (calibrate)
 MINIGAME_TIMEOUT = 35     # the mini-game's own timer is 30 s
 REEL_TIMEOUT = 40         # seconds to wait for a bite
+TILE_COLUMN = (860, 1080, 120, 1700)   # Pinball's right-hand column of event tiles (x0, x1, y0, y1)
+TILE_MATCH = 0.7          # picture match needed to call it the Fishing Contest tile (it scores 0.95, others <0.4)
+TILE_TAP = (75, 80)       # from the matched fish picture's corner to the middle of the tile
 START_TRIES = 80          # home() steps allowed at start-up (game launch and loading take a minute or two)
 SUSPECT_JUMP = 5          # a catch this many times the team record is treated as a misread
 DROP_PREP = 15            # s before a team drop: stop casting and wait for the agreed time
@@ -200,6 +203,25 @@ def text_mask(crop):
 
 
 MULT_REFS = {v: text_mask(Image.open(os.path.join(HERE, 'ref', f'mult_{v}.png'))) for v in MULTS}
+TILE_REF = np.asarray(Image.open(os.path.join(HERE, 'ref', 'fishing_tile.png')).convert('L')).astype(float)
+TILE_REF = (TILE_REF - TILE_REF.mean()) / TILE_REF.std()
+
+
+def fishing_tile(img):
+    """where the Fishing Contest tile is on the Pinball screen, as (x, y) in REF coordinates, or None.
+    The tile moves up and down the right-hand column as other events come and go, so it's found by its
+    picture (the fish), searched over the whole column."""
+    g = np.asarray(img.convert('L').resize((REF_W, REF_H))).astype(float)
+    x0, x1, y0, y1 = TILE_COLUMN
+    h, w = TILE_REF.shape
+    win = np.lib.stride_tricks.sliding_window_view(g[y0:y1, x0:x1], (h, w))[::3, ::3]
+    mean = win.mean(axis=(2, 3), keepdims=True)
+    std = win.std(axis=(2, 3), keepdims=True) + 1e-6
+    score = (((win - mean) / std) * TILE_REF).mean(axis=(2, 3))
+    iy, ix = np.unravel_index(score.argmax(), score.shape)
+    if score[iy, ix] < TILE_MATCH:
+        return None
+    return x0 + ix * 3 + TILE_TAP[0], y0 + iy * 3 + TILE_TAP[1]
 
 
 # ----------------------------------------------------------------- the player
@@ -242,7 +264,9 @@ class Fisher:
     def home(self, tries=10):
         """get back to the plain fishing screen; None if it can't. Opens the game if it isn't in front,
         and the Fishing Contest from the town or Pinball. Never presses Back or the bottom X blindly:
-        on the fishing screen both leave the event."""
+        on the fishing screen both leave the event. On a screen it doesn't know (another event), it stops
+        rather than tapping around."""
+        known, unknown = False, 0           # unknown screens only count once the game has finished loading
         for i in range(tries):
             if not self.ph.game_in_front():
                 self.say('opening the game'); self.ph.launch_game(); time.sleep(10); continue
@@ -258,18 +282,33 @@ class Fisher:
                     self.tap('offer_close')                     # shop offer: its X is top right; never buy
                 else:
                     self.dismiss()
+                unknown = 0
             else:
                 lines = [l[0].lower() for l in ocr.read(img, fast=True)]
                 if any('push' in l or 'mall' in l for l in lines):  # the Pinball screen
+                    known, unknown = True, 0
+                    spot = fishing_tile(img)
+                    if spot is None:
+                        return self.lost(img, "On Pinball but can't find the Fishing Contest tile; stopping.")
                     self.say('on the Pinball screen: going back to the Fishing Contest')
-                    self.tap('fishing'); time.sleep(3)
+                    self.ph.tap_at(spot[0] * img.width / REF_W, spot[1] * img.height / REF_H, 4); time.sleep(3)
                 elif any(l.strip() == 'pinball' for l in lines):     # the town: Pinball is a bottom tab
+                    known, unknown = True, 0
                     self.tap('pinball_tab'); time.sleep(3)
                 elif any('reach' in l for l in lines) or any('total value' in l for l in lines):
+                    known, unknown = True, 0
                     self.tap('close', jitter=6)                 # Rewards / Collections panel
+                elif known:
+                    unknown += 1
+                    if unknown >= 4:
+                        return self.lost(img, "On a screen I don't recognise (another event?); stopping without "
+                                              "tapping. Open Pinball or the Fishing Contest and start me again.")
             time.sleep(1.5)
-        img = self.shot()
-        img.save(os.path.join(HERE, 'shots', f'fish_unknown_{int(time.time())}.png'))
+        return self.lost(self.shot(), "Couldn't reach the Fishing Contest screen; stopping.")
+
+    def lost(self, img, why):
+        p = os.path.join(HERE, 'shots', f'fish_lost_{int(time.time())}.png')
+        img.save(p); self.say(f'{why} (screenshot: shots/{os.path.basename(p)})')
         return None
 
     def mult(self, img):
