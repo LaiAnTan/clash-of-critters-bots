@@ -4,7 +4,7 @@ set -e
 cd "$(dirname "$0")"
 SDK="$HOME/Library/Android/sdk"
 ADB=$(command -v adb || echo "$SDK/platform-tools/adb")
-AVD=CoC_Bot EMU=emulator-5556
+AVD=${AVD:-CoC_Bot}   # the emulator's name in Android Studio; AVD=<name> picks another
 
 usage() { cat <<'EOF'
 Usage: ./critters [--phone] <command> [args]
@@ -28,14 +28,26 @@ EOF
 
 booted() { [ "$("$ADB" -s "$1" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; }
 
+running_avd() {   # the id of a running emulator with our AVD name, whatever port Android Studio gave it
+  for e in $("$ADB" devices | awk 'NR>1 && $2=="device" && $1 ~ /^emulator-/ {print $1}'); do
+    [ "$("$ADB" -s "$e" emu avd name 2>/dev/null | head -1 | tr -d '\r')" = "$AVD" ] && { echo "$e"; return; }
+  done
+  return 0
+}
+
 use_emulator() {
-  if ! booted $EMU; then
+  EMU=$(running_avd)
+  if [ -z "$EMU" ]; then
+    "$SDK/emulator/emulator" -list-avds | grep -qx "$AVD" || {
+      echo "No emulator named $AVD. Emulators on this Mac:"; "$SDK/emulator/emulator" -list-avds | sed 's/^/  /'
+      echo "Rename yours to $AVD in Android Studio, or run with AVD=<name> ./critters ..."; exit 1; }
     echo "Starting the $AVD emulator..."
-    nohup "$SDK/emulator/emulator" -avd $AVD -port 5556 -no-boot-anim >/dev/null 2>&1 &
-    for _ in $(seq 1 60); do booted $EMU && break; sleep 3; done
-    booted $EMU || { echo "The emulator did not boot"; exit 1; }
+    nohup "$SDK/emulator/emulator" -avd "$AVD" -port 5556 -no-boot-anim >/dev/null 2>&1 &
+    for _ in $(seq 1 60); do EMU=$(running_avd); [ -n "$EMU" ] && booted "$EMU" && break; sleep 3; done
   fi
-  "$ADB" -s $EMU shell svc power stayon true   # screen stays on while the bot plays
+  for _ in $(seq 1 40); do booted "$EMU" && break; sleep 3; done   # found but still booting
+  booted "$EMU" || { echo "The $AVD emulator did not boot"; exit 1; }
+  "$ADB" -s "$EMU" shell svc power stayon true   # screen stays on while the bot plays
   export SERIAL=$EMU
 }
 

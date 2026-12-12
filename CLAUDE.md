@@ -2,7 +2,7 @@
 
 Auto-player for the **Artifact Adventure** event in *Clash of Critters* (Farlight), driven over adb from this Mac.
 Owner: Laian. Phone: Android over USB (serial in `.serial`; an emulator is also often attached, so always pass `-s`).
-Or no phone: the dedicated `CoC_Bot` emulator (`emulator-5556`, 1080×2400, 6 GB, Play Store). `emulator-5554` is the bulan dev emulator; the bot never uses it.
+Or no phone: the dedicated `CoC_Bot` emulator (found by AVD name on any port; the runner starts it on 5556, 1080×2400, 6 GB, Play Store). `emulator-5554` is the bulan dev emulator; the bot never uses it.
 
 ## Files
 - `critters` (also `export-game` / `install-game`: the Play Store hides the game on the emulator, so it's installed from copied files) – the one runner (`./critters help`): picks the device (CoC_Bot emulator by default, `--phone` for USB, or `SERIAL=`), sets up `.venv`, wraps bots in `caffeinate -i`. Subcommands: `setup`, `fish`, `artifact`, `screenshot`, `stop`.

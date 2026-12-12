@@ -44,7 +44,7 @@ Team bait drops and the member app use only Python's standard library, so a team
 ### Bot setup
 
 1. **Install Android Studio** from developer.android.com. It brings `adb` and the emulator. The scripts expect the Android SDK in `~/Library/Android/sdk`.
-2. **Create the emulator.** In Android Studio → Device Manager, create a device named `CoC_Bot`: a phone profile at 1080×2400, a Google Play system image, and about 6 GB of RAM. The scripts start it on port 5556, so its id is `emulator-5556`.
+2. **Create the emulator.** In Android Studio → Device Manager, create a device named `CoC_Bot`: a phone profile at 1080×2400, a Google Play system image, and about 6 GB of RAM. Start it from Android Studio or let the runner start it; the runner finds it by name on any port. A different name works with `AVD=<name> ./critters ...`.
    - Or use a real phone: turn on USB debugging, plug it in, and set `SERIAL=<id from adb devices>`.
 3. **Install the game.** The Play Store hides Clash of Critters on Google's emulator, so it's installed from files copied off a device that has it:
    - Someone who already has it running (on the emulator or a USB phone) runs `./critters export-game` (or `./critters --phone export-game`). This saves `critters-game-<version>.zip`, about 190 MB. Send it privately, for example by AirDrop.
