@@ -25,6 +25,20 @@ flowchart LR
 - **Tap positions** are written for a 1080×2400 screen and scaled to the real screen size. Other aspect ratios may need new positions.
 - **When it gets lost**, a bot saves a screenshot to `shots/` and stops rather than tapping blindly.
 
+## Dependencies
+
+| What | Version | Needed for | How to get it |
+|---|---|---|---|
+| macOS | any recent | both bots: text recognition uses Apple Vision, built into macOS | |
+| Python | 3.10 or newer | everything | python.org, or `brew install python` |
+| Android Studio (adb + emulator) | any recent | both bots | developer.android.com |
+| Pillow | 13.0 | both bots: reading screenshots | `./critters setup` |
+| numpy | 2.5 | both bots: pixel checks | `./critters setup` |
+| ocrmac | 1.0 | both bots: Python access to Apple Vision (brings `pyobjc`) | `./critters setup` |
+| Tailscale | any recent | team bait drops only: connects teammates' Macs | tailscale.com/download |
+
+Team bait drops and the member app use only Python's standard library, so a teammate who fishes by hand needs just Python and Tailscale. Optional: `tesseract` and `pytesseract` as a fallback text reader (untested on these screens).
+
 ## Setup (Mac)
 
 1. **Install Android Studio** from developer.android.com. It brings `adb` and the emulator. The scripts expect the Android SDK in `~/Library/Android/sdk`.
@@ -37,6 +51,20 @@ flowchart LR
    ```
    This creates `.venv` with Pillow, numpy and `ocrmac` (the bridge to Apple's text recognition). The bots also run it on first use if it's missing.
 5. **Check it can see the screen.** Open the event screen in the game, then run the `check` command for that bot (below). It prints what the bot reads.
+6. **Team bait drops (optional).** Everyone on the team installs Tailscale and signs in to the same network.
+   - One person makes the team file, listing each teammate's name and their Mac's Tailscale name (shown in the Tailscale app):
+     ```bash
+     ./critters team init laian=laians-macbook jy06=jy-mac lts=lts-imac
+     ```
+     Optionally set `"event_ends": "2026-12-13T22:00:00+08:00"` in `team.json` to turn on the last-hour rule.
+   - They send `team.json` to each teammate privately. It holds the team key, so it's never committed.
+   - Each teammate puts it in their copy of the repo and says who they are:
+     ```bash
+     ./critters team me jy06
+     ```
+   - Check it works: `./critters team test` (no emulator needed).
+
+   Teammates who fish by hand skip steps 1–5: they only need Python, Tailscale and this repo.
 
 ## The runner
 
@@ -108,19 +136,7 @@ sequenceDiagram
 - **In the last hour of the event** (set `event_ends` in `team.json`), the team drops whatever it holds.
 - Every call is logged to `team_log.csv`.
 
-**Set up** (once per team; everyone needs Tailscale, signed in to the same network):
-
-1. One person makes the team file, listing each teammate's name and their Mac's Tailscale name (shown in the Tailscale app):
-   ```bash
-   ./critters team init laian=laians-macbook jy06=jy-mac lts=lts-imac
-   ```
-   Optionally set `"event_ends": "2026-12-13T22:00:00+08:00"` in `team.json`.
-2. Send `team.json` to each teammate privately. It holds the team key, so it's never committed.
-3. Each teammate puts it in their copy of the repo and says who they are:
-   ```bash
-   ./critters team me jy06
-   ```
-4. Bots: `./critters fish plan`. Hand players: `./critters member`, then type `+` each time you catch a bait and press Enter when a drop call pops up.
+Setup is step 6 of [Setup](#setup-mac). Then bots run `./critters fish plan` as usual. Hand players run `./critters member`, type `+` each time they catch a bait, and press Enter when a drop call pops up.
 
 To check the logic on one Mac without an emulator, run `./critters team test`. It plays out 22 situations with pretend teammates (pooling, an offline teammate, outsiders dropping, lost messages, two leaders at once, hand players who don't answer).
 
