@@ -46,6 +46,8 @@ Everything goes through one script, `critters`:
 ./critters setup                    # create the Python environment
 ./critters fish check|bait N|plan   # Fishing Contest bot
 ./critters artifact [--check|--offline|--max-runs N]   # Artifact Adventure bot
+./critters team init|me|test        # team bait drops (see below)
+./critters member                   # join team bait drops while fishing by hand
 ./critters screenshot <name>        # save the screen to shots/<name>.png
 ./critters stop                     # stop a running bot after its current step
 ```
@@ -79,7 +81,48 @@ Open Pinball → the fish icon in the right column, so the Fishing Contest scree
 
 **Tunable numbers** are at the top of `fish.py`: `PLAN` (multiplier and thresholds), mini-game timing (`FLOAT_SPEED`, `CAPTURE_LAG`, `TAP_LAG`), and tap positions.
 
-**Not verified yet:** dropping baits (`drop_baits`). The bait button hasn't been seen on screen yet, so `plan` stops and asks you to drop by hand if it can't find it.
+**Not verified yet:** dropping baits (`drop_baits`). The bait button hasn't been seen on screen yet. If the bot can't find it, it says so, saves a screenshot and reports 0 dropped. Set `FISH_PRETEND_DROP=1` to test drops without tapping (it only updates the count).
+
+## Team bait drops
+
+A bait gives the whole team +1 luck for 10 minutes, up to 4 at once, so it pays to drop 4 together. With `team.json` present, `./critters fish plan` coordinates with teammates' bots over the network: when the team holds 4 baits between them and none are active, they agree who drops what and drop at the same moment. In a simulation of 4 players with about 3,100 rods each, this gave 15% more full windows than each bot waiting for 4 of its own, and they started earlier.
+
+```mermaid
+sequenceDiagram
+  participant A as Leader bot
+  participant B as Bot
+  participant C as Hand player (member app)
+  A->>B: call: A drops 2, B 1, C 1, in 30 s
+  A->>C: call
+  B-->>A: ack
+  C-->>A: ack (pressed Enter)
+  A->>B: go
+  A->>C: go
+  Note over A,C: at the agreed time each drops its share
+```
+
+- **The leader** is whichever bot is online with the first name alphabetically. If that Mac goes offline, the next one takes over.
+- **Plans use bots first.** A hand player is only asked when the bots can't reach 4, and gets 2 minutes' notice instead of 30 seconds.
+- **Teammates outside the system can't break anything.** Someone who runs nothing is simply not counted. If someone drops baits on their own, the bots top them up to 4 when they can, and never push the team over 4.
+- **If nobody answers for 5 minutes**, the bot goes back to waiting for 4 of its own.
+- **In the last hour of the event** (set `event_ends` in `team.json`), the team drops whatever it holds.
+- Every call is logged to `team_log.csv`.
+
+**Set up** (once per team; everyone needs Tailscale, signed in to the same network):
+
+1. One person makes the team file, listing each teammate's name and their Mac's Tailscale name (shown in the Tailscale app):
+   ```bash
+   ./critters team init laian=laians-macbook jy06=jy-mac lts=lts-imac
+   ```
+   Optionally set `"event_ends": "2026-12-13T22:00:00+08:00"` in `team.json`.
+2. Send `team.json` to each teammate privately. It holds the team key, so it's never committed.
+3. Each teammate puts it in their copy of the repo and says who they are:
+   ```bash
+   ./critters team me jy06
+   ```
+4. Bots: `./critters fish plan`. Hand players: `./critters member`, then type `+` each time you catch a bait and press Enter when a drop call pops up.
+
+To check the logic on one Mac without an emulator, run `./critters team test`. It plays out 22 situations with pretend teammates (pooling, an offline teammate, outsiders dropping, lost messages, two leaders at once, hand players who don't answer).
 
 ## Artifact Adventure bot (`artifact.py`)
 
@@ -107,11 +150,15 @@ It logs every decision to `artifact_log.csv`.
 | `fish.py` | Fishing Contest bot |
 | `artifact.py` | Artifact Adventure bot |
 | `phone.py` | The device over adb: screenshots, taps, swipes. Shared by both bots |
+| `team.py` | Team bait drops: the network link between teammates, the leader and drop-plan rules, `team.json` |
+| `member.py` | The terminal app for teammates who fish by hand |
+| `team_test.py` | Pretend teammates on one Mac that check the team rules (`./critters team test`) |
 | `ocr.py` | Text recognition: returns `(text, x0, y0, x1, y1)` boxes. Apple Vision by default, tesseract as a fallback |
 | `ref/` | Pictures of the fishing multiplier coin (x1 … x200), used to tell which multiplier is set |
 | `shots/` | A few reference screenshots. Runtime screenshots land here too but aren't committed |
 
 ## Not done
 
+- **Dropping baits on screen** isn't verified: the bait button hasn't been seen yet.
+- **Team bait drops across real Macs** haven't been tried yet. The logic is tested on one Mac (`./critters team test`), not yet over Tailscale between teammates.
 - **Windows or Linux:** text recognition uses Apple Vision through `ocrmac`. Another OS would need a different engine in `ocr.py` (tesseract is already a fallback, but untested on these screens).
-- **Coordinating baits between teammates' bots** (so the team drops 4 together) is planned, not built.

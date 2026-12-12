@@ -13,6 +13,10 @@ Usage: ./critters [--phone] <command> [args]
   fish check|bait N|plan      Fishing Contest bot
   artifact [--check|--offline|--max-runs N]
                               Artifact Adventure bot
+  team init NAME=HOST ...     make team.json (with a new team key) for bait coordination
+  team me NAME                say which teammate this Mac is
+  team test                   check the coordination logic on this Mac (no emulator)
+  member                      join the team's bait drops while fishing by hand
   screenshot <name>           save the screen to shots/<name>.png
   stop                        stop a running bot after its current step
 
@@ -66,6 +70,8 @@ case "$cmd" in
   setup)      setup ;;
   fish)       device; python fish.py "$@" ;;
   artifact)   [ "$1" = --offline ] || device; python artifact.py "$@" ;;
+  team)       python team.py "$@" ;;
+  member)     python member.py "$@" ;;
   screenshot) device; mkdir -p shots; "$ADB" -s "$SERIAL" exec-out screencap -p > "shots/${1:-shot_$(date +%H%M%S)}.png" \
                 && echo "Saved shots/${1:-shot_...}.png" ;;
   stop)       touch STOP; echo "The bot will stop after its current step." ;;

@@ -8,6 +8,7 @@ Or no phone: the dedicated `CoC_Bot` emulator (`emulator-5556`, 1080×2400, 6 GB
 - `critters` – the one runner (`./critters help`): picks the device (CoC_Bot emulator by default, `--phone` for USB, or `SERIAL=`), sets up `.venv`, wraps bots in `caffeinate -i`. Subcommands: `setup`, `fish`, `artifact`, `screenshot`, `stop`.
 - `fish.py` – the Fishing Contest bot. See README.md for usage, strategy and what isn't verified (bait dropping).
 - `artifact.py` – the Artifact Adventure bot. `./critters artifact` (play), `--max-runs N`, `--check` (read current screen), `--offline` (run the screen reader over `shots/*.png`, no device).
+- `team.py` / `member.py` / `team_test.py` – team bait drops over Tailscale (UDP, stdlib only); design in `docs/designs/2026-12-12-bait-coordination.md`. `./critters team test` runs the scenarios.
 - `phone.py` – `Phone`: adb screenshots/taps/swipes, shared by both bots; device from `$SERIAL`.
 - `ocr.py` – text recognition → `(text, x0, y0, x1, y1)` in pixels, origin top-left. Apple Vision via `ocrmac` (`fast=True` = quick pass on a half-size copy); tesseract fallback. PP-OCRv6 was tried and removed: slightly slower than Vision on this Mac.
 - `artifact_log.csv` – one row per Zobo decision, find and adventure end. `fish_log.csv` – one row per cast.
