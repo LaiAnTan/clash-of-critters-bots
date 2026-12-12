@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "design-preview", "runtimeExecutable": "python3",
+      "runtimeArgs": ["/Users/laian/.claude/skills/feature-design/scripts/preview.py", "docs/designs"], "port": 4319 }
+  ]
+}

@@ -14,3 +14,5 @@ shots/*
 !shots/backpack.png
 !shots/collections.png
 !shots/fish_main.png
+team.json
+team_log.csv

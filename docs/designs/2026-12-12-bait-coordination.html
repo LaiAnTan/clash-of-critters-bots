@@ -1,0 +1,621 @@
+<title>Bait coordination between teammates: design</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono&family=IBM+Plex+Sans+Condensed:wght@600&family=IBM+Plex+Sans:wght@400;600&display=swap">
+<style>
+/* Layout: sticky contents sidebar beside a single reading column; sidebar stacks on top on phones. */
+:root {
+  --bg: #fbfbf9; --panel: #f1f2ee; --fg: #1d2321; --muted: #5d6763;
+  --rule: #d9ddd7; --accent: #2f6f5e; --code-bg: #eef0eb;
+  --body: "IBM Plex Sans", system-ui, sans-serif;
+  --display: "IBM Plex Sans Condensed", "IBM Plex Sans", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #141817; --panel: #1b201f; --fg: #e4e8e5; --muted: #9aa5a0;
+  --rule: #2c3330; --accent: #7cc4ad; --code-bg: #1f2523; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #141817; --panel: #1b201f; --fg: #e4e8e5; --muted: #9aa5a0;
+  --rule: #2c3330; --accent: #7cc4ad; --code-bg: #1f2523; color-scheme: dark }
+
+body { background: var(--bg); color: var(--fg); font: 16px/1.6 var(--body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.page { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 3rem;
+  max-width: 72rem; margin: 0 auto; padding-block: 2.5rem 4rem; }
+nav.toc { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 1.5rem); align-self: start;
+  max-height: calc(100vh - 3rem); overflow-y: auto; font-size: 0.875rem; }
+nav.toc .label { font: 600 0.75rem var(--body); letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--muted); margin: 0 0 0.75rem; }
+nav.toc ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }
+nav.toc ul ul { padding-left: 0.9rem; margin-top: 0.35rem; }
+nav.toc a { color: var(--muted); text-decoration: none; }
+nav.toc a:hover, nav.toc a:focus-visible { color: var(--accent); }
+main { min-width: 0; max-width: 46rem; }
+h1, h2, h3 { font-family: var(--display); line-height: 1.2; text-wrap: balance; scroll-margin-top: 1.5rem; }
+h1 { font-size: 2.1rem; margin: 0 0 1.5rem; }
+h2 { font-size: 1.5rem; margin: 2.75rem 0 0.75rem; padding-top: 1.25rem; border-top: 1px solid var(--rule); }
+h3 { font-size: 1.15rem; margin: 1.75rem 0 0.5rem; }
+p, li { max-width: 65ch; }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+code { font: 0.875em var(--mono); background: var(--code-bg); padding: 0.1em 0.3em; border-radius: 3px; }
+pre { background: var(--code-bg); padding: 0.9rem 1rem; border-radius: 4px; overflow-x: auto; }
+pre code { background: none; padding: 0; }
+pre.mermaid { background: var(--panel); text-align: center; }
+.table-wrap { overflow-x: auto; margin: 1rem 0; }
+table { border-collapse: collapse; font-size: 0.925rem; font-variant-numeric: tabular-nums; }
+th, td { border-bottom: 1px solid var(--rule); padding: 0.5rem 0.75rem; text-align: left; vertical-align: top; }
+th { font-weight: 600; color: var(--muted); }
+blockquote { margin: 1rem 0; padding-left: 1rem; border-left: 3px solid var(--rule); color: var(--muted); }
+input[type=checkbox] { margin-right: 0.4rem; }
+@media (max-width: 760px) {
+  .page { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; padding-block: 1.5rem 3rem; }
+  nav.toc { position: static; max-height: none; padding-bottom: 1rem; border-bottom: 1px solid var(--rule); }
+  h1 { font-size: 1.7rem; }
+}
+</style>
+<div class="page">
+<nav class="toc" aria-label="Contents"><p class="label">Contents</p><ul><li><a href="#why">Why</a></li><li><a href="#architecture">Architecture</a><ul><li><a href="#today">Today</a></li><li><a href="#after">After</a></li><li><a href="#contracts">Contracts</a></li><li><a href="#a-drop-call">A drop call</a></li><li><a href="#data">Data</a></li><li><a href="#jobs">Jobs</a></li><li><a href="#invariants">Invariants</a></li><li><a href="#failures">Failures</a></li><li><a href="#teammates-outside-the-system">Teammates outside the system</a></li><li><a href="#constraints">Constraints</a></li><li><a href="#decisions">Decisions</a></li><li><a href="#settled-questions-approved-2026-12-12">Settled questions (approved 2026-12-12)</a></li><li><a href="#review-notes">Review notes</a></li></ul></li><li><a href="#program-design">Program design</a><ul><li><a href="#reused-new-changed">Reused, new, changed</a></li><li><a href="#what-happens-step-by-step-a-bot-in-plan-mode">What happens, step by step (a bot in plan mode)</a></li><li><a href="#errors-in-plain-words">Errors, in plain words</a></li><li><a href="#file-layout">File layout</a></li><li><a href="#types">Types</a></li><li><a href="#key-functions">Key functions</a></li><li><a href="#config-top-of-teampy-one-place">Config (top of team.py, one place)</a></li><li><a href="#deleted">Deleted</a></li></ul></li><li><a href="#change-log">Change log</a></li></ul></nav>
+<main>
+<h1 id="bait-coordination-between-teammates-design">Bait coordination between teammates: design</h1>
+<p>Status: architecture ✅ · program design ⏳ · slices ⏳ · done ⏳</p>
+<p>Started: 2026-12-12 · Last updated: 2026-12-12</p>
+<h2 id="why">Why</h2>
+<p>A bait gives the whole team +1 luck for 10 minutes, up to 4 at once. The team plan holds baits until the team has 4, drops them together, and fishes x20 in that window. Without talking to each other, every bot can only wait for 4 of its own. A simulation of 20,000 events (4 players, about 3,100 rods each) shows what pooling buys:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th></th>
+<th>Each bot uses its own 4</th>
+<th>Team pools its baits</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Full 4-bait windows</td>
+<td>7.8</td>
+<td>8.9 (+15%)</td>
+</tr>
+<tr>
+<td>Baits wasted at the end</td>
+<td>6.1</td>
+<td>1.5</td>
+</tr>
+<tr>
+<td>Second window starts at rod</td>
+<td>~1,041</td>
+<td>~757</td>
+</tr>
+</tbody>
+</table></div>
+<p>Some teammates run the fishing bot; others play by hand. All are on Macs, joined on one Tailscale network.</p>
+<h2 id="architecture">Architecture</h2>
+<p><strong>Terms:</strong></p>
+<ul>
+<li><strong>Bot</strong>: <code>fish.py</code>, the fishing bot, running on a teammate's Mac against their emulator.</li>
+<li><strong>Member app</strong>: <code>./critters member</code>, a small terminal program for a teammate who fishes by hand. They type when they catch a bait; it tells them when to drop.</li>
+<li><strong>Peer</strong>: a bot or a member app. Each teammate runs exactly one.</li>
+<li><strong>Team file</strong>: <code>team.json</code>, the same on every Mac: each teammate's name, Tailscale address, and the shared team key.</li>
+<li><strong>Held</strong>: baits a teammate has caught but not dropped.</li>
+<li><strong>Active</strong>: baits currently running for the team (0–4). A bot reads it as luck minus rod level.</li>
+<li><strong>Window</strong>: the 10 minutes after the team drops 4 baits together.</li>
+<li><strong>Leader</strong>: the peer allowed to propose a drop: the first bot, by name, that's currently online.</li>
+<li><strong>Drop call</strong>: one attempt to start a window. It has an id, says who drops how many, and when.</li>
+</ul>
+<h3 id="today">Today</h3>
+<pre class="mermaid">flowchart LR
+  B[fish.py] -- screenshots, taps --&gt; E[Emulator + game]
+  B -- held count --&gt; S[(fish_state.json)]</pre>
+<p>Each bot knows only its own held baits. Teammates agree on drops in the game's chat.</p>
+<h3 id="after">After</h3>
+<pre class="mermaid">flowchart LR
+  subgraph Mac A
+    BA[Bot A] --- LA[Peer link]
+  end
+  subgraph Mac B
+    BB[Bot B] --- LB[Peer link]
+  end
+  subgraph Mac C
+    MC[Member app C] --- LC[Peer link]
+  end
+  LA &lt;-- UDP over Tailscale --&gt; LB
+  LA &lt;-- UDP over Tailscale --&gt; LC
+  LB &lt;-- UDP over Tailscale --&gt; LC</pre>
+<p>Every peer talks to every other peer directly. There's no server. The same peer link code runs inside the bot and the member app.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Owns</th>
+<th>Talks to</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Bot</td>
+<td>its screen readings, its held count (<code>fish_state.json</code>), carrying out its part of a drop</td>
+<td>its peer link, the game</td>
+</tr>
+<tr>
+<td>Member app</td>
+<td>the held count its player types in, showing drop calls, Mac notifications</td>
+<td>its peer link, the player</td>
+</tr>
+<tr>
+<td>Peer link</td>
+<td>sending and receiving messages, the team view (who's online, what each holds), and, when it is the leader, running drop calls</td>
+<td>the other peer links</td>
+</tr>
+<tr>
+<td>Team file</td>
+<td>who is on the team and the team key</td>
+<td>read by every peer at start</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="contracts">Contracts</h3>
+<p>All messages are small JSON datagrams over UDP on one port (47474). Each carries <code>from</code>, <code>kind</code>, <code>sent</code> (sender's clock) and <code>mac</code>, a signature made with the team key. A peer drops any message whose signature is wrong, which comes from a stranger, or which is more than 60 seconds old.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Message</th>
+<th>Sent by</th>
+<th>When</th>
+<th>Body</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>hello</code></td>
+<td>every peer</td>
+<td>every 15 s, and right away when its held or active count changes</td>
+<td><code>held</code>, <code>active</code>, <code>role</code> (bot or member), <code>busy</code> (a drop is in progress)</td>
+</tr>
+<tr>
+<td><code>call</code></td>
+<td>leader</td>
+<td>team holds 4 or more and active is 0</td>
+<td><code>id</code>, <code>plan</code> (name → baits to drop), <code>in_s</code> (seconds from now)</td>
+</tr>
+<tr>
+<td><code>ack</code> / <code>nack</code></td>
+<td>each peer in the plan</td>
+<td>on receiving a call</td>
+<td><code>id</code>, <code>reason</code> for nack</td>
+</tr>
+<tr>
+<td><code>go</code> / <code>cancel</code></td>
+<td>leader</td>
+<td>all acked / any nack or timeout</td>
+<td><code>id</code></td>
+</tr>
+<tr>
+<td><code>done</code></td>
+<td>each dropper</td>
+<td>after dropping</td>
+<td><code>id</code>, <code>dropped</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><code>call</code>, <code>go</code> and <code>cancel</code> are resent every 2 s until acknowledged or timed out. A peer that sees the same id twice acts once.</p>
+<p><code>in_s</code> is relative ("drop in 30 s") rather than a clock time, so clocks that disagree by a few seconds don't matter.</p>
+<h3 id="a-drop-call">A drop call</h3>
+<pre class="mermaid">sequenceDiagram
+  participant L as Leader (bot)
+  participant P as Bot B
+  participant H as Member C (hand)
+  L-&gt;&gt;P: call id=7, plan {A:2, B:1, C:1}, in 120 s
+  L-&gt;&gt;H: call id=7 ...
+  P--&gt;&gt;L: ack 7
+  H--&gt;&gt;L: ack 7 (player pressed Enter)
+  L-&gt;&gt;P: go 7
+  L-&gt;&gt;H: go 7
+  Note over L,H: at the agreed time, each drops its share
+  P--&gt;&gt;L: done 7, dropped 1
+  H--&gt;&gt;L: done 7, dropped 1
+  Note over L,H: every bot reads active = 4 from luck and fishes x20</pre>
+<p>How the leader builds the plan:</p>
+<ul>
+<li>It uses only peers it has heard from in the last 45 s.</li>
+<li>It prefers bots, because they respond in seconds. Among bots, it takes baits from whoever holds the most.</li>
+<li>It adds hand players only if bots alone can't make 4.</li>
+<li>Lead time is 30 s if only bots drop, 120 s if a hand player drops, so a person has time to look up.</li>
+<li>The ack timeout is 10 s for bots and 90 s for hand players.</li>
+</ul>
+<h3 id="data">Data</h3>
+<p>Nothing new is stored. Held counts stay in <code>fish_state.json</code> (bots) and in memory for the member app (the player types the current number when it starts). The team view is in memory and rebuilt from <code>hello</code> messages within 15 s of a restart.</p>
+<p><code>team.json</code>:</p>
+<pre><code class="language-json">{ &quot;key&quot;: &quot;long random string&quot;, &quot;port&quot;: 47474,
+  &quot;members&quot;: [ { &quot;name&quot;: &quot;laian&quot;, &quot;host&quot;: &quot;laian-mac&quot; }, { &quot;name&quot;: &quot;jy06&quot;, &quot;host&quot;: &quot;jy-macbook&quot; } ] }
+</code></pre>
+<h3 id="jobs">Jobs</h3>
+<ul>
+<li><strong>Hello loop</strong> (every peer, every 15 s): send <code>hello</code> to all. Running it twice only sends an extra hello, which does no harm.</li>
+<li><strong>Leader check</strong> (every bot, after every cast): if it's the leader and no call is open, start a call when the team holds 4 or more and active is 0, or a top-up call when an outsider's baits made active rise in the last 2 minutes and the team holds enough to reach 4.</li>
+</ul>
+<h3 id="invariants">Invariants</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Rule</th>
+<th>Enforced by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>At most one drop call is open across the team</td>
+<td>Only the leader calls. If two bots briefly both think they lead, the one whose name sorts first wins, and the other cancels its call.</td>
+</tr>
+<tr>
+<td>Never push active above 4</td>
+<td>Each bot checks its luck reading right before dropping, and skips its share (<code>done</code> with 0) if active plus the call's total would go over 4.</td>
+</tr>
+<tr>
+<td>A peer never drops more than it holds</td>
+<td>The bot checks its own held count. The member app only asks the player for what they reported.</td>
+</tr>
+<tr>
+<td>A call never plans more than 4 baits</td>
+<td>Leader</td>
+</tr>
+<tr>
+<td>Only teammates can make a bot drop</td>
+<td>Team key signature on every message, plus Tailscale's own encryption and device list</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="failures">Failures</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>What goes wrong</th>
+<th>What happens</th>
+<th>Recovery</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A peer goes offline</td>
+<td>No <code>hello</code> for 45 s, so it's left out of plans</td>
+<td>Comes back on its next <code>hello</code></td>
+</tr>
+<tr>
+<td>The leader goes offline</td>
+<td>The next bot by name becomes leader after 45 s</td>
+<td>The new leader waits until any call it heard about has passed its drop time plus 30 s before calling again</td>
+</tr>
+<tr>
+<td>A peer acked but never got <code>go</code> or <code>cancel</code></td>
+<td>It holds its baits until the drop time plus 20 s, then reads luck. If active went up by at least the call's total minus its own share, the others dropped, so it drops too. Otherwise it releases.</td>
+<td>The game's luck reading settles it</td>
+</tr>
+<tr>
+<td>A hand player misses the call</td>
+<td>No ack within 90 s, so <code>cancel</code>, and that player is left out of plans for 5 minutes</td>
+<td>The next call uses whoever answers</td>
+</tr>
+<tr>
+<td>A drop fails on screen</td>
+<td>That bot sends <code>done</code> with 0 and stops for a person to look</td>
+<td>The window runs with 3 baits; it's logged</td>
+</tr>
+<tr>
+<td>No peers reachable for 5 minutes</td>
+<td>The bot goes back to solo rules: wait for 4 of its own</td>
+<td>Rejoins when peers return</td>
+</tr>
+<tr>
+<td>Tailscale is down</td>
+<td>Same as no peers</td>
+<td>Same</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="teammates-outside-the-system">Teammates outside the system</h3>
+<p>Some teammates won't run anything, or will run the member app and forget to type <code>+</code>. The bots can't see their held baits, only the baits they drop, as a jump in luck. The rule is that <strong>nothing they do can stop or break the bots</strong>. At worst a window is smaller than it could have been.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>What an outsider does</th>
+<th>What the bots do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Runs nothing</td>
+<td>They're simply not in the team view. Plans use only the peers that are online.</td>
+</tr>
+<tr>
+<td>Holds baits and never drops them</td>
+<td>Nothing to do. Those baits are invisible and never counted.</td>
+</tr>
+<tr>
+<td>Drops 1–3 baits on their own</td>
+<td>Bots see active go up without a call. If it went up in the last 2 minutes and the team holds enough to reach 4, the leader calls a <strong>top-up</strong>: a call for just the missing baits (4 minus active), so the team gets a full window. Otherwise bots wait until active is back to 0. During that time they fish by the usual rule: x20 with 3 or more active, otherwise x1.</td>
+</tr>
+<tr>
+<td>Drops baits during a drop call</td>
+<td>Each bot checks active right before dropping. If active plus the call's total would go over 4, it skips its share (reports <code>done</code> with 0) so baits aren't wasted above the cap. Otherwise it drops.</td>
+</tr>
+<tr>
+<td>Runs the member app with a wrong count</td>
+<td>Too low: fewer calls, nothing breaks. Too high: they ack and then drop nothing, and the window runs with fewer baits. The leader sees <code>done</code> with 0, logs it, and leaves that player out of plans for 5 minutes.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Two rules change because of outsiders:</p>
+<ul>
+<li><strong>The missed-go check</strong> (acked, then heard nothing) can't just ask "did luck go up?", because an outsider might be why. A bot drops only if active went up by at least the call's total minus its own share.</li>
+<li><strong>The leader never waits on anyone outside the view.</strong> A call only ever includes peers that have sent a hello in the last 45 s.</li>
+</ul>
+<h3 id="constraints">Constraints</h3>
+<ul>
+<li>Python's standard library only (<code>socket</code>, <code>json</code>, <code>hmac</code>, <code>threading</code>). No server, no outside service.</li>
+<li>Tailscale on every Mac, logged in to the same network (tailnet).</li>
+<li>Messages are under 1 KB, and a few per minute per peer.</li>
+<li>Timing is loose: windows last 10 minutes, so a few seconds of delay doesn't matter.</li>
+</ul>
+<h3 id="decisions">Decisions</h3>
+<ol>
+<li><strong>UDP with our own acks, not TCP.</strong> With 4 peers talking to each other, UDP means no connections to open, keep alive or reconnect. Lost messages are covered by resending until acked. TCP would need 6 connections and reconnect logic for little gain at this size.</li>
+<li><strong>The leader is the first online bot by name.</strong> It's an automatic hub that moves when that Mac goes offline. It gives one decision maker most of the time, and the name tie-break covers the moments when two bots disagree about who's online. Letting anyone propose at any time would need a real agreement protocol.</li>
+<li><strong>Bots before hand players</strong> in a plan: bots answer in seconds and never miss a notification.</li>
+<li><strong>Hand players use a terminal member app</strong> with Mac notifications (the built-in <code>osascript</code>, so nothing to install). It's the smallest thing that lets a person report baits and get told when to drop.</li>
+<li><strong>Relative drop times</strong> (<code>in_s</code>) so clock differences don't matter.</li>
+<li><strong>The luck reading is the final judge</strong> of whether a drop happened. It's the one thing every bot sees the same way.</li>
+</ol>
+<h3 id="settled-questions-approved-2026-12-12">Settled questions (approved 2026-12-12)</h3>
+<ol>
+<li><strong>Round 1 too.</strong> The system handles the first round as well; the drop arranged in chat goes away.</li>
+<li><strong>End-of-event rule.</strong> In the last hour, drop whatever the team holds whenever nothing is active. Built as its own later slice.</li>
+<li><strong>Hand players type <code>+</code> per bait.</strong> The member app shows their count so they can fix mistakes.</li>
+<li><strong>Coordination first, with a pretend drop.</strong> The real on-screen drop is wired in once the bot has caught a bait and the button has been seen.</li>
+<li><strong><code>./critters team init</code></strong> creates <code>team.json</code> and the key on your Mac; you send the file to teammates privately. It is never committed.</li>
+</ol>
+<h3 id="review-notes">Review notes</h3>
+<ul>
+<li><strong>Decided in two places?</strong> The x20-during-window rule stays only in <code>fish.py</code>. The peer link just reports active and held counts.</li>
+<li><strong>Two workers grabbing the same thing?</strong> Two leaders, covered by the name tie-break. A duplicate <code>go</code>, covered because each id is acted on once.</li>
+<li><strong>Guesses to measure:</strong> the 45 s offline timeout, the 30 s and 120 s lead times, and how quickly a hand player responds. All are logged per call, so they can be tuned from real data.</li>
+<li><strong>Smallest first release:</strong> bots only, no member app, no end-of-event rule.</li>
+<li><strong>Depends on others:</strong> each teammate installing Tailscale, joining your tailnet and running the bot; and seeing the bait button once.</li>
+</ul>
+<h2 id="program-design">Program design</h2>
+<h3 id="reused-new-changed">Reused, new, changed</h3>
+<pre class="mermaid">flowchart LR
+  subgraph new
+    T[team.py&lt;br/&gt;peer link, plans, signing]
+    M[member.py&lt;br/&gt;hand player app]
+    X[team_test.py&lt;br/&gt;4 peers on one Mac]
+  end
+  subgraph changed
+    F[fish.py&lt;br/&gt;run_plan asks the link]
+    C[critters&lt;br/&gt;team init, member]
+  end
+  subgraph reused
+    P[phone.py]
+    O[ocr.py]
+  end
+  F --&gt; T
+  M --&gt; T
+  X --&gt; T
+  F --&gt; P
+  F --&gt; O</pre>
+<h3 id="what-happens-step-by-step-a-bot-in-plan-mode">What happens, step by step (a bot in plan mode)</h3>
+<ol>
+<li>After every cast, the bot tells its link what it holds and how many baits are active.</li>
+<li>If the link is the leader, the team holds 4 or more and none are active, it sends a drop call.</li>
+<li>A bot's link answers a call by itself: ack if it holds what's asked and isn't busy, nack otherwise. A member app shows the call and the person presses Enter to ack.</li>
+<li>When all acks are in, the leader sends go. Each link turns that into an order for its own program: "drop N baits at time T".</li>
+<li>The bot waits until T (it finishes the current cast first), drops, and reports how many it dropped.</li>
+<li>From the next cast on, the bot reads active = 4 and fishes x20, as the plan already says.</li>
+</ol>
+<p>If the link has heard from no one for 5 minutes, the bot uses the solo rule it has today.</p>
+<pre class="mermaid">sequenceDiagram
+  participant F as fish.py (run_plan)
+  participant L as team.Link (its thread)
+  participant O as Other links
+  loop every cast
+    F-&gt;&gt;L: report(held, active)
+    L--&gt;&gt;O: hello (on change, and every 15 s)
+    F-&gt;&gt;L: order()
+  end
+  Note over L,O: leader: team holds 4, none active
+  L-&gt;&gt;O: call 7 {A:2, B:1, C:1} in 30 s
+  O--&gt;&gt;L: ack 7
+  L-&gt;&gt;O: go 7
+  F-&gt;&gt;L: order()
+  L--&gt;&gt;F: Order(call 7, count 2, at T)
+  F-&gt;&gt;F: wait until T, drop_baits(2)
+  F-&gt;&gt;L: done(7, dropped=2)
+  L--&gt;&gt;O: done 7</pre>
+<h3 id="errors-in-plain-words">Errors, in plain words</h3>
+<ul>
+<li><strong>No <code>team.json</code>:</strong> the bot says so once and plays solo, exactly as today.</li>
+<li><strong>Port already in use</strong> (another copy running): the program stops with that message.</li>
+<li><strong>A teammate's Mac can't be reached:</strong> nothing visible; their entry just goes stale and they're left out of plans. Shown in the team line the bot prints.</li>
+<li><strong>A message with a bad signature or too old:</strong> dropped and counted; the bot prints a warning at most once a minute, because it usually means a wrong or old <code>team.json</code>.</li>
+<li><strong>A teammate outside the system drops baits:</strong> the bot prints <code>outsider dropped N</code> and either tops up or waits; it never stops for it.</li>
+<li><strong>Anything unexpected inside the link</strong> (a malformed message, a socket error): caught in the link's thread, logged, and the link carries on. If the thread dies, <code>alone()</code> turns true and the bot plays solo. The fishing loop never crashes because of the link.</li>
+<li><strong>A drop fails on screen:</strong> the bot reports 0 dropped and stops with a screenshot, as it does today for anything it can't read.</li>
+<li><strong>Every call</strong> (plan, who acked and how fast, who dropped) is written to <code>team_log.csv</code>, so the timeouts can be tuned from real data.</li>
+</ul>
+<h3 id="file-layout">File layout</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>File</th>
+<th>Job</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>team.py</code> (new)</td>
+<td><code>Link</code>: the UDP socket, signing, hello loop, team view, leader rule, drop calls. Pure helpers <code>leader_of</code> and <code>plan_drop</code> so the rules can be tested without a network. <code>load_team</code> / <code>init_team</code> for the team file.</td>
+</tr>
+<tr>
+<td><code>member.py</code> (new)</td>
+<td>Terminal app for a hand player: <code>+</code> / <code>-</code> / a number to set held baits, Enter to ack a call, a Mac notification and countdown when it's time to drop.</td>
+</tr>
+<tr>
+<td><code>team_test.py</code> (new)</td>
+<td>Starts several links on one Mac (different ports, <code>127.0.0.1</code>) with pretend players, and checks the agreed behaviour: one call per window, the name tie-break, a lost go, a peer going offline, an outsider dropping baits before and during a call.</td>
+</tr>
+<tr>
+<td><code>fish.py</code> (changed)</td>
+<td><code>run_plan</code> takes an optional <code>Link</code> and asks it before dropping. <code>drop_baits</code> gains a pretend mode. The solo rule stays as the fallback.</td>
+</tr>
+<tr>
+<td><code>critters</code> (changed)</td>
+<td><code>team init &lt;name=host&gt;...</code>, <code>member &lt;name&gt;</code>; <code>fish plan</code> starts a link when <code>team.json</code> exists.</td>
+</tr>
+<tr>
+<td><code>.gitignore</code> (changed)</td>
+<td>adds <code>team.json</code> and <code>team_log.csv</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="types">Types</h3>
+<pre><code class="language-python">@dataclass
+class Member:
+    name: str
+    host: str                    # Tailscale name or IP
+    port: int = 47474            # tests run several peers on one Mac
+
+@dataclass
+class Team:
+    key: bytes
+    members: list[Member]
+    me: str                      # which member this program is
+
+@dataclass
+class PeerState:                 # what we last heard from one peer
+    name: str
+    role: str                    # 'bot' | 'member'
+    held: int
+    active: int
+    busy: bool                   # in a call right now
+    seen: float                  # time.monotonic() of the last hello
+    benched_until: float = 0.0   # missed a call: left out of plans until then
+
+@dataclass
+class Call:
+    id: str                      # '&lt;leader&gt;-&lt;counter&gt;'
+    leader: str
+    plan: dict[str, int]         # name -&gt; baits to drop
+    drop_at: float               # local monotonic time
+    acks: set[str]
+    state: str                   # 'open' | 'go' | 'cancelled' | 'done'
+
+@dataclass
+class Order:                     # what the link asks its own program to do
+    call_id: str
+    count: int
+    drop_at: float
+    others: int = 0              # baits the rest of the call drops; used for the cap check
+    only_if_risen: int = 0       # missed-go case: drop only if active rose by at least this
+</code></pre>
+<h3 id="key-functions">Key functions</h3>
+<pre><code class="language-python"># team.py
+def load_team(path: str, me: str) -&gt; Team | None        # None if the file is missing
+def init_team(path: str, members: list[Member]) -&gt; None # writes a new random key
+def leader_of(view: dict[str, PeerState], now: float) -&gt; str | None   # first online bot by name
+def plan_drop(view: dict[str, PeerState], now: float, need: int) -&gt; dict[str, int] | None
+                                                        # bots first, most held first; None if the team can't reach `need`
+
+class Link:
+    def __init__(self, team: Team, role: str, log: Callable[[str], None]): ...
+    def start(self) -&gt; None                             # opens the socket, starts the thread
+    def report(self, held: int, active: int) -&gt; None    # our counts; sends hello if they changed.
+                                                        # A rise in active with no call open is noted as an outsider drop (time, size)
+    def order(self) -&gt; Order | None                     # a drop to carry out now or soon
+    def done(self, call_id: str, dropped: int) -&gt; None
+    def holding(self) -&gt; bool                           # in a call: don't drop solo, don't start x20
+    def alone(self) -&gt; bool                             # no peer heard for SOLO_AFTER
+    def incoming(self) -&gt; Call | None                   # member app: a call waiting for the person
+    def answer(self, call_id: str, ok: bool) -&gt; None    # member app: ack or nack it
+    def team_line(self) -&gt; str                          # 'laian 2 · jy06 1 · LTS ? (offline)'
+    def stop(self) -&gt; None
+
+# fish.py
+def run_plan(f: Fisher, link: Link | None) -&gt; None
+def drop_baits(f: Fisher, n: int, pretend: bool = False) -&gt; int   # returns baits actually dropped
+</code></pre>
+<h3 id="config-top-of-teampy-one-place">Config (top of <code>team.py</code>, one place)</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Value</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>PORT</code></td>
+<td>47474</td>
+<td>UDP port</td>
+</tr>
+<tr>
+<td><code>HELLO_EVERY</code></td>
+<td>15 s</td>
+<td>hello interval</td>
+</tr>
+<tr>
+<td><code>OFFLINE_AFTER</code></td>
+<td>45 s</td>
+<td>no hello for this long: left out of plans, can't lead</td>
+</tr>
+<tr>
+<td><code>SOLO_AFTER</code></td>
+<td>300 s</td>
+<td>no peers at all for this long: solo rules</td>
+</tr>
+<tr>
+<td><code>RESEND_EVERY</code></td>
+<td>2 s</td>
+<td>resend call / go / cancel until answered</td>
+</tr>
+<tr>
+<td><code>ACK_TIMEOUT</code></td>
+<td>bot 10 s, member 90 s</td>
+<td>then cancel</td>
+</tr>
+<tr>
+<td><code>LEAD_TIME</code></td>
+<td>bots only 30 s, with a member 120 s</td>
+<td>time between go and the drop</td>
+</tr>
+<tr>
+<td><code>MISSED_GO_GRACE</code></td>
+<td>20 s</td>
+<td>acked, no go or cancel: check luck this long after the drop time</td>
+</tr>
+<tr>
+<td><code>BENCH_AFTER_MISS</code></td>
+<td>300 s</td>
+<td>a peer that didn't answer is left out for this long</td>
+</tr>
+<tr>
+<td><code>MAX_AGE</code></td>
+<td>60 s</td>
+<td>older messages are ignored</td>
+</tr>
+<tr>
+<td><code>TOPUP_WITHIN</code></td>
+<td>120 s</td>
+<td>an outsider's drop this recent can be topped up to a full window</td>
+</tr>
+</tbody>
+</table></div>
+<p>The window size (4) comes from <code>fish.py</code>'s <code>PLAN['hold']</code>, so it isn't decided in two places. Pretend drops are switched on with <code>FISH_PRETEND_DROP=1</code>.</p>
+<h3 id="deleted">Deleted</h3>
+<p>Nothing. The solo rule in <code>run_plan</code> stays as the fallback. The README's "agree round 1 in chat" step goes away.</p>
+<h2 id="change-log">Change log</h2>
+<ul>
+<li>2026-12-12: architecture drafted. Any bot can lead, some teammates play by hand, all on Macs.</li>
+<li>2026-12-12: architecture approved with all recommendations. Program design drafted.</li>
+<li>2026-12-12: added teammates outside the system (no app, or forgetting <code>+</code>): top-up calls, a cap check before dropping, a stricter missed-go check, and a guarantee that the link can't crash the bot.</li>
+</ul>
+</main>
+</div>
