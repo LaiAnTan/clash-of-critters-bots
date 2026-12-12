@@ -7,7 +7,7 @@ ADB=$(command -v adb || echo "$SDK/platform-tools/adb")
 AVD=${AVD:-CoC_Bot}   # the emulator's name in Android Studio; AVD=<name> picks another
 
 usage() { cat <<'EOF'
-Usage: ./critters [--phone] <command> [args]
+Usage: ./critters [--phone | --device ID] <command> [args]
 
   setup                       create the Python environment (.venv)
   fish check|bait N|plan      Fishing Contest bot
@@ -23,6 +23,7 @@ Usage: ./critters [--phone] <command> [args]
   stop                        stop a running bot after its current step
 
 Runs on the CoC_Bot emulator (started if needed). --phone uses a USB phone instead.
+--device ID uses that device, e.g. --device emulator-5554 (ids: adb devices).
 EOF
 }
 
@@ -91,7 +92,10 @@ setup() {
 
 device() {
   [ -x "$ADB" ] || { echo "adb not found: install Android Studio (see README)"; exit 1; }
-  if [ -n "$SERIAL" ]; then export SERIAL
+  if [ -n "$SERIAL" ]; then
+    "$ADB" devices | awk 'NR>1 && $2=="device" {print $1}' | grep -qx "$SERIAL" \
+      || { echo "No device $SERIAL. Connected:"; "$ADB" devices | tail -n +2; exit 1; }
+    export SERIAL
   elif [ "$PHONE" = 1 ]; then use_phone
   else use_emulator; fi
 }
@@ -101,7 +105,14 @@ python() {
   exec caffeinate -i .venv/bin/python "$@"   # keeps the Mac awake while it runs
 }
 
-[ "$1" = --phone ] && { PHONE=1; shift; }
+while true; do
+  case "$1" in
+    --phone)  PHONE=1; shift ;;
+    --device) [ -n "$2" ] || { echo "--device needs an id from: adb devices"; exit 1; }
+              SERIAL=$2; shift 2 ;;
+    *) break ;;
+  esac
+done
 cmd=$1; shift || true
 case "$cmd" in
   setup)      setup ;;

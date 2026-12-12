@@ -100,7 +100,7 @@ Everything goes through one script, `critters`:
 ./critters stop                     # stop a running bot after its current step
 ```
 
-It starts the `CoC_Bot` emulator if it isn't running, keeps its screen on, and keeps the Mac awake while a bot plays. Put `--phone` first to use a USB phone instead (`./critters --phone fish plan`); its id is saved in `.serial`. Setting `SERIAL=<id>` picks any device.
+It starts the `CoC_Bot` emulator if it isn't running, keeps its screen on, and keeps the Mac awake while a bot plays. Put `--phone` first to use a USB phone instead (`./critters --phone fish plan`); its id is saved in `.serial`. Put `--device <id>` first to use any device by its id from `adb devices` (`./critters --device emulator-5554 fish plan`); `SERIAL=<id>` does the same.
 
 ## Fishing bot (`fish.py`)
 
