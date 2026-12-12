@@ -74,24 +74,37 @@ def read_int(img, k):
 
 def kg_of(img, line):
     """weight in kg from an OCR line like '[icon] 145.76 kg'. The icon is cut off by finding where the
-    first bright blob (the icon) ends, then the rest is read again."""
+    first bright blob (the icon) ends, then the rest is read again. A bright blob at the very left of the
+    scan can be the popup's background or the icon itself, so both are tried, background first."""
+    for skip_edge in (True, False):
+        v = _kg_read(img, line, skip_edge)
+        if v is not None:
+            return v
+    m = re.search(r'(?:^|[^\d.])\s(\d[\d,]*\.\d\d)\s*k', line[0])  # first read, when clearly separated
+    return float(m.group(1).replace(',', '')) if m else None
+
+
+def _kg_read(img, line, skip_edge):
     t, x0, y0, x1, y1 = line
     left = max(0, int(x0 - 60))
     strip = np.asarray(img.crop((left, int(y0), int(x1 + 10), int(y1))).convert('RGB')).astype(int)
-    cols = (strip.max(axis=2) > 150).sum(axis=0) > 2
+    bright = (strip.max(axis=2) > 150).sum(axis=0)
     runs, start = [], None
-    for i, c in enumerate(list(cols) + [False]):
+    for i, c in enumerate(list(bright > 2) + [False]):
         if c and start is None: start = i
         if not c and start is not None: runs.append((start, i)); start = None
+    if skip_edge and runs and runs[0][0] == 0:
+        runs = runs[1:]
     cut = int(x0)
     h = y1 - y0                                   # the icon is about 0.6 x the line height wide
     if runs and 0.3 * h <= runs[0][1] - runs[0][0] <= 1.1 * h and len(runs) > 1:
         cut = left + runs[1][0] - 4
+    elif runs and runs[0][1] - runs[0][0] > 1.1 * h:         # icon touching the first digit: cut at the
+        a, b = runs[0][0] + int(0.5 * h), runs[0][0] + int(0.85 * h)  # narrowest column just after it
+        cut = left + a + int(np.argmin(bright[a:b]))
     crop = img.crop((cut, int(y0 - 4), int(x1 + 10), int(y1 + 4)))
     txt = ' '.join(l[0] for l in ocr.read(ImageOps.expand(crop.resize((crop.width * 2, crop.height * 2)), 20)))
     m = re.search(r'(\d[\d,]*\.\d\d)', txt)
-    if not m:                                   # fall back to the first read when it is clearly separated
-        m = re.search(r'(?:^|[^\d.])\s(\d[\d,]*\.\d\d)\s*k', t)
     return float(m.group(1).replace(',', '')) if m else None
 
 
