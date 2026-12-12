@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Fishing Contest auto-player (Clash of Critters) over adb.
 
+  ./critters fish            play the team plan (see PLAN below) until rods run out
   ./critters fish bait 4     fish at x1 until 4 baits have been caught, then stop
-  ./critters fish plan       play the team plan (see PLAN below) until rods run out
   ./critters fish check      read the current screen once and print what the bot sees
 
-Start on the Fishing Contest screen.
+It opens the game and the Fishing Contest by itself (from Pinball, the town, or with the game closed).
 """
 import csv, difflib, os, re, sys, time
 from datetime import datetime
@@ -17,7 +17,7 @@ from team import Link, drop_count, load_team
 
 # ----------------------------------------------------------------- settings
 REF_W, REF_H = 1080, 2400          # tap points and boxes below are on this screen size
-PT = dict(fishing=(980, 580), collections=(110, 2130), cast=(540, 2050), mult=(735, 1965), luck=(110, 1940), rewards=(960, 2130), close=(540, 2300),
+PT = dict(fishing=(980, 580), pinball_tab=(970, 2300), offer_close=(1003, 338), collections=(110, 2130), cast=(540, 2050), mult=(735, 1965), luck=(110, 1940), rewards=(960, 2130), close=(540, 2300),
           bait=(965, 1950))     # bait button above Rewards; only there while holding baits
 BOX = dict(rods=(495, 2165, 650, 2245), mult=(680, 1910, 800, 2020), luck=(50, 1880, 175, 2000),
            button=(420, 1940, 660, 2170), sky=(0, 300, 1080, 700),
@@ -44,6 +44,7 @@ CAPTURE_LAG = 0.25        # s between the frame being captured and screencap ret
 TAP_LAG = 0.05            # s between sending a tap and the game seeing it (calibrate)
 MINIGAME_TIMEOUT = 35     # the mini-game's own timer is 30 s
 REEL_TIMEOUT = 40         # seconds to wait for a bite
+START_TRIES = 80          # home() steps allowed at start-up (game launch and loading take a minute or two)
 SUSPECT_JUMP = 5          # a catch this many times the team record is treated as a misread
 DROP_PREP = 15            # s before a team drop: stop casting and wait for the agreed time
 PRETEND_DROP = os.environ.get('FISH_PRETEND_DROP') == '1'   # pretend to drop without tapping (testing)
@@ -167,6 +168,16 @@ def dimmed(img):
     return np.asarray(box(img, 'sky').convert('L')).mean() < 90
 
 
+def sky_blue(img):
+    """the fishing screen has open sky at the top; the town (whose grass passes for the cast button) doesn't"""
+    a = np.asarray(box(img, 'sky').convert('RGB')).astype(int)
+    return ((a[..., 2] > 200) & (a[..., 2] > a[..., 0] + 40)).mean() > 0.25
+
+
+def ocr_text(img):
+    return ' '.join(l[0].lower() for l in ocr.read(img, fast=True))
+
+
 def reward_ready(img):
     sx, sy = img.width / REF_W, img.height / REF_H
     r, g, b = img.getpixel((int(REWARD_DOT[0] * sx), int(REWARD_DOT[1] * sy)))[:3]
@@ -222,20 +233,32 @@ class Fisher:
             time.sleep(every)
         return None
 
-    def home(self):
-        """get back to the plain fishing screen; None if it can't.
-        Never presses Back or the bottom X blindly: on the fishing screen both leave the event."""
-        for i in range(10):
+    def home(self, tries=10):
+        """get back to the plain fishing screen; None if it can't. Opens the game if it isn't in front,
+        and the Fishing Contest from the town or Pinball. Never presses Back or the bottom X blindly:
+        on the fishing screen both leave the event."""
+        for i in range(tries):
+            if not self.ph.game_in_front():
+                self.say('opening the game'); self.ph.launch_game(); time.sleep(10); continue
             img = self.shot()
-            if on_fishing_screen(img):
+            if on_fishing_screen(img) and (sky_blue(img) or 'collections' in ocr_text(img)):
                 return img
             if dimmed(img):
-                self.tap('close', jitter=6)                     # popups: the X sits at the bottom
-            elif i % 2:
+                text = ocr_text(img)
+                if 'another device' in text:
+                    self.say('The game is logged in on another device. Close it there, then press Restart here.')
+                    return None
+                if 'purchase' in text or 'only buy' in text:
+                    self.tap('offer_close')                     # shop offer: its X is top right; never buy
+                else:
+                    self.tap('close', jitter=6)                 # popups: the X sits at the bottom
+            else:
                 lines = [l[0].lower() for l in ocr.read(img, fast=True)]
-                if any('push' in l or 'mall' in l for l in lines):  # we're out on the Pinball screen
-                    self.say('back on the Pinball screen: opening the Fishing Contest again')
+                if any('push' in l or 'mall' in l for l in lines):  # the Pinball screen
+                    self.say('on the Pinball screen: opening the Fishing Contest')
                     self.tap('fishing'); time.sleep(3)
+                elif any(l.strip() == 'pinball' for l in lines):     # the town: Pinball is a bottom tab
+                    self.tap('pinball_tab'); time.sleep(3)
                 elif any('reach' in l for l in lines) or any('total value' in l for l in lines):
                     self.tap('close', jitter=6)                 # Rewards / Collections panel
             time.sleep(1.5)
@@ -640,10 +663,13 @@ def check(f):
 
 if __name__ == '__main__':
     args = sys.argv[1:]
-    if not args or args[0] not in ('bait', 'plan', 'check'):
+    args = args or ['plan']
+    if args[0] not in ('bait', 'plan', 'check'):
         sys.exit(__doc__)
     f = Fisher(Phone())
     try:
+        if args[0] != 'check' and f.home(START_TRIES) is None:
+            sys.exit('Could not reach the Fishing Contest screen (screenshot saved in shots/).')
         if args[0] == 'bait':
             run_bait(f, int(args[1]) if len(args) > 1 else PLAN['hold'])
         elif args[0] == 'plan':

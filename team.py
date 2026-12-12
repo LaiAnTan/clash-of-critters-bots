@@ -6,7 +6,7 @@ Design: docs/designs/2026-12-12-bait-coordination.md. Standard library only.
   ./critters team me NAME                          say which teammate this Mac is
   ./critters team test                             run team_test.py
 """
-import csv, hashlib, hmac, json, os, secrets, socket, sys, threading, time
+import csv, hashlib, hmac, json, os, secrets, socket, subprocess, sys, threading, time
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -87,10 +87,27 @@ def load_team(me=None, path=TEAM_FILE):
     d = json.load(open(path))
     me = me or (open(ME_FILE).read().strip() if os.path.exists(ME_FILE) else '')
     members = [Member(m['name'], m['host'], m.get('port', d.get('port', PORT))) for m in d['members']]
+    if not me:
+        me = guess_me(members)
+        if me:
+            open(ME_FILE, 'w').write(me + '\n')
+            print(f'This Mac looks like "{me}" in team.json (by its name). Wrong? ./critters team me <name>')
     if me not in [m.name for m in members]:
-        sys.exit(f'"{me}" is not in team.json. Set your name with: ./critters team me <name>')
+        sys.exit((f'"{me}" is not in team.json.' if me else "Couldn't tell which teammate this Mac is.")
+                 + ' Set your name with: ./critters team me <name>')
     ends = datetime.fromisoformat(d['event_ends']).timestamp() if d.get('event_ends') else 0.0
     return Team(d['key'].encode(), members, me, ends)
+
+
+def guess_me(members):
+    """the teammate whose Tailscale host is this Mac: Tailscale names a Mac after its own computer name"""
+    names = {socket.gethostname().split('.')[0].lower()}
+    try:
+        names.add(subprocess.run(['scutil', '--get', 'LocalHostName'], capture_output=True, text=True).stdout.strip().lower())
+    except OSError:
+        pass
+    hits = [m.name for m in members if m.host.split('.')[0].lower() in names]
+    return hits[0] if len(hits) == 1 else ''
 
 
 def init_team(members, path=TEAM_FILE):

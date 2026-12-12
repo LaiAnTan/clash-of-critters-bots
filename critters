@@ -4,13 +4,14 @@ set -e
 cd "$(dirname "$0")"
 SDK="$HOME/Library/Android/sdk"
 ADB=$(command -v adb || echo "$SDK/platform-tools/adb")
-AVD=${AVD:-CoC_Bot}   # the emulator's name in Android Studio; AVD=<name> picks another
+AVD_SET=$AVD; AVD=${AVD:-CoC_Bot}   # the emulator's name in Android Studio; AVD=<name> picks another
 
 usage() { cat <<'EOF'
 Usage: ./critters [--phone | --device ID] <command> [args]
 
-  setup                       create the Python environment (.venv)
-  fish check|bait N|plan      Fishing Contest bot
+  setup                       one-time: Python, emulator and game checks (fixes what it can)
+  fish                        play the Fishing Contest (opens the game and the event itself)
+  fish bait N | check         fish at x1 until N baits | print what the bot reads
   artifact [--check|--offline|--max-runs N]
                               Artifact Adventure bot
   team init NAME=HOST ...     make team.json (with a new team key) for bait coordination
@@ -22,8 +23,8 @@ Usage: ./critters [--phone | --device ID] <command> [args]
   screenshot <name>           save the screen to shots/<name>.png
   stop                        stop a running bot after its current step
 
-Runs on the CoC_Bot emulator (started if needed). --phone uses a USB phone instead.
---device ID uses that device, e.g. --device emulator-5554 (ids: adb devices).
+Uses the only connected device, else the CoC_Bot emulator (started if needed).
+--phone uses a USB phone; --device ID picks one, e.g. --device emulator-5554 (ids: adb devices).
 EOF
 }
 
@@ -36,18 +37,26 @@ running_avd() {   # the id of a running emulator with our AVD name, whatever por
   return 0
 }
 
+connected() { "$ADB" devices | awk 'NR>1 && $2=="device" {print $1}'; }
+
 use_emulator() {
   EMU=$(running_avd)
+  if [ -z "$EMU" ] && [ -z "$AVD_SET" ] && [ "$(connected | grep -c .)" = 1 ]; then
+    EMU=$(connected)                                   # one device is running: use it, whatever its name
+  fi
   if [ -z "$EMU" ]; then
-    "$SDK/emulator/emulator" -list-avds | grep -qx "$AVD" || {
-      echo "No emulator named $AVD. Emulators on this Mac:"; "$SDK/emulator/emulator" -list-avds | sed 's/^/  /'
-      echo "Rename yours to $AVD in Android Studio, or run with AVD=<name> ./critters ..."; exit 1; }
+    [ "$(connected | grep -c .)" -gt 1 ] && { echo "Several devices are running; pick one with --device ID:"; "$ADB" devices | tail -n +2; exit 1; }
+    AVDS=$("$SDK/emulator/emulator" -list-avds)
+    echo "$AVDS" | grep -qx "$AVD" || { [ -z "$AVD_SET" ] && [ "$(echo "$AVDS" | grep -c .)" = 1 ] && AVD=$AVDS; }
+    echo "$AVDS" | grep -qx "$AVD" || {
+      echo "No emulator to start. Emulators on this Mac:"; echo "$AVDS" | sed 's/^/  /'
+      echo "Start yours in Android Studio, or run with AVD=<name> ./critters ..."; exit 1; }
     echo "Starting the $AVD emulator..."
-    nohup "$SDK/emulator/emulator" -avd "$AVD" -port 5556 -no-boot-anim >/dev/null 2>&1 &
+    nohup "$SDK/emulator/emulator" -avd "$AVD" -port 5556 -no-boot-anim >emulator.log 2>&1 &
     for _ in $(seq 1 60); do EMU=$(running_avd); [ -n "$EMU" ] && booted "$EMU" && break; sleep 3; done
   fi
   for _ in $(seq 1 40); do booted "$EMU" && break; sleep 3; done   # found but still booting
-  booted "$EMU" || { echo "The $AVD emulator did not boot"; exit 1; }
+  booted "$EMU" || { echo "The emulator did not boot (see emulator.log)"; exit 1; }
   "$ADB" -s "$EMU" shell svc power stayon true   # screen stays on while the bot plays
   export SERIAL=$EMU
 }
@@ -86,8 +95,48 @@ install_game() {
 }
 
 setup() {
-  python3 -m venv .venv && .venv/bin/pip install -q --upgrade pip && .venv/bin/pip install -q pillow numpy ocrmac
-  echo "Setup done. Next: ./critters artifact --offline   (checks it can read the sample screenshots)"
+  echo "1. Python"
+  python3 -m venv .venv && .venv/bin/pip install -q --upgrade pip && .venv/bin/pip install -q pillow numpy ocrmac \
+    && echo "   ok: .venv with Pillow, numpy, ocrmac"
+  echo "2. Device"
+  device; echo "   ok: $SERIAL"
+  echo "3. Screen"
+  local size; size=$("$ADB" -s "$SERIAL" shell wm size | awk -F': ' '/Override/ {o=$2} /Physical/ {p=$2} END {print (o ? o : p)}' | tr -d '\r')
+  [ "$size" = 1080x2400 ] && echo "   ok: 1080x2400" \
+    || echo "   WARNING: screen is $size; the bot's tap points expect 1080x2400 (make an emulator with that screen)"
+  echo "4. Speed"
+  local mem host want t
+  mem=$("$ADB" -s "$SERIAL" shell cat /proc/meminfo | awk '/MemTotal/ {print int($2/1024)}')
+  host=$(( $(sysctl -n hw.memsize) / 1073741824 )); want=$([ "$host" -ge 16 ] && echo 6144 || echo 4096)
+  if [ "$mem" -lt $((want - 1024)) ] && [[ "$SERIAL" == emulator-* ]]; then
+    a=$TUNE   # TUNE=y or TUNE=n answers without asking
+    [ -n "$a" ] || { [ -t 0 ] && read -r -p "   The emulator has ${mem} MB of RAM; give it $want MB and 4 cores? It restarts. [Y/n] " a </dev/tty; } || a=n
+    if [[ "$a" =~ ^[Nn] ]]; then echo "   skipped: ${mem} MB RAM (TUNE=y ./critters setup raises it)"; else tune_emulator $want; fi
+  else echo "   ok: ${mem} MB RAM"; fi
+  t=$( { /usr/bin/time -p bash -c "for i in 1 2 3 4 5; do '$ADB' -s $SERIAL exec-out screencap -p >/dev/null; done" ; } 2>&1 | awk '/^real/ {print $2}')
+  echo "   screenshots: $(echo "$t" | awk '{printf "%.2f", $1/5}') s each (about 0.45 s on an M4 with 6 GB; much slower makes the mini-game miss)"
+  echo "5. Game"
+  if "$ADB" -s "$SERIAL" shell pm path $GAME | grep -q package; then echo "   ok: installed"
+  else echo "   MISSING: get critters-game-<version>.zip from a teammate, then: ./critters install-game <zip>"; fi
+  echo
+  echo "Next: open the game (any screen), then run ./critters fish"
+}
+
+tune_emulator() {   # raise RAM and cores in the emulator's own config, then cold boot it
+  local name cfg
+  name=$("$ADB" -s "$SERIAL" emu avd name | head -1 | tr -d '\r'); cfg="$HOME/.android/avd/$name.avd/config.ini"
+  [ -f "$cfg" ] || { echo "   can't find $cfg; change RAM in Android Studio instead"; return; }
+  "$ADB" -s "$SERIAL" emu kill >/dev/null
+  for _ in $(seq 1 30); do pgrep -f "qemu-system.*-avd $name( |$)" >/dev/null || break; sleep 2; done   # wait for it to exit
+  cp "$cfg" "$cfg.bak"
+  sed -i '' -e "s/^hw.ramSize *=.*/hw.ramSize = $1/" -e 's/^hw.cpu.ncore *=.*/hw.cpu.ncore = 4/' \
+            -e 's/^hw.gpu.mode *=.*/hw.gpu.mode = host/' -e 's/^vm.heapSize *=.*/vm.heapSize = 512/' "$cfg"
+  echo "   restarting $name (old settings saved in config.ini.bak)"
+  nohup "$SDK/emulator/emulator" -avd "$name" -port 5556 -no-boot-anim -no-snapshot-load >emulator.log 2>&1 &
+  AVD=$name; EMU=
+  for _ in $(seq 1 60); do sleep 3; EMU=$(running_avd); [ -n "$EMU" ] && booted "$EMU" && break; done
+  [ -n "$EMU" ] && booted "$EMU" || { echo "   $name did not boot again (see emulator.log); start it from Android Studio"; exit 1; }
+  export SERIAL=$EMU; echo "   ok: $(( $("$ADB" -s "$SERIAL" shell cat /proc/meminfo | awk '/MemTotal/ {print $2}') / 1024 )) MB RAM now"
 }
 
 device() {
@@ -101,7 +150,7 @@ device() {
 }
 
 python() {
-  .venv/bin/python -c "import PIL, numpy, ocrmac" 2>/dev/null || { echo "Setting up Python first..."; setup; }
+  .venv/bin/python -c "import PIL, numpy, ocrmac" 2>/dev/null || { echo "Setting up Python first..."; python3 -m venv .venv && .venv/bin/pip install -q pillow numpy ocrmac; }
   exec caffeinate -i .venv/bin/python "$@"   # keeps the Mac awake while it runs
 }
 
@@ -115,7 +164,7 @@ while true; do
 done
 cmd=$1; shift || true
 case "$cmd" in
-  setup)      setup ;;
+  setup)      [ -x "$ADB" ] || { echo "adb not found: install Android Studio first (see README)"; exit 1; }; setup ;;
   fish)       device; python fish.py "$@" ;;
   artifact)   [ "$1" = --offline ] || device; python artifact.py "$@" ;;
   team)       exec python3 team.py "$@" ;;       # standard library only: no .venv needed

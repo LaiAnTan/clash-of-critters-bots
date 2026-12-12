@@ -43,20 +43,23 @@ Team bait drops and the member app use only Python's standard library, so a team
 
 ### Bot setup
 
-1. **Install Android Studio** from developer.android.com. It brings `adb` and the emulator. The scripts expect the Android SDK in `~/Library/Android/sdk`.
-2. **Create the emulator.** In Android Studio → Device Manager, create a device named `CoC_Bot`: a phone profile at 1080×2400, a Google Play system image, and about 6 GB of RAM. Start it from Android Studio or let the runner start it; the runner finds it by name on any port. A different name works with `AVD=<name> ./critters ...`.
-   - Or use a real phone: turn on USB debugging, plug it in, and set `SERIAL=<id from adb devices>`.
-3. **Install the game.** The Play Store hides Clash of Critters on Google's emulator, so it's installed from files copied off a device that has it:
-   - Someone who already has it running (on the emulator or a USB phone) runs `./critters export-game` (or `./critters --phone export-game`). This saves `critters-game-<version>.zip`, about 190 MB. Send it privately, for example by AirDrop.
-   - The new player runs `./critters install-game critters-game-<version>.zip`. It needs an Apple Silicon Mac, since the files are the arm64 build.
-   - Open the game, let it download its data, skip the intro, then switch to your own account from the game's account menu. If you sign in with Apple / Game Center on an iPhone, that option may not exist on Android, so link another login on the iPhone first.
-   - The emulator never updates the game by itself. After a game update, update it on the device that has the Play Store version and repeat these steps.
-4. **Set up Python** (Python 3.10 or newer):
+Once per Mac (Apple Silicon, M1 or newer):
+
+1. **Install Android Studio** from developer.android.com, and in its Device Manager create an emulator: a phone at **1080×2400** with a **Google Play** system image. Any name works; `CoC_Bot` is the default the runner looks for.
+2. **Install the game.** The Play Store hides Clash of Critters on Google's emulator, so a teammate who has it sends you their copy:
+   - They run `./critters export-game` and send you the `critters-game-<version>.zip` it makes (about 190 MB, privately, e.g. AirDrop).
+   - You run `./critters install-game critters-game-<version>.zip`, open the game and switch to your own account in its account menu. If you play with Apple / Game Center on an iPhone, link another login there first; Apple's may not exist on Android.
+   - The emulator never updates the game by itself: after a game update, repeat this with the new version.
+3. **Run setup:**
    ```bash
    ./critters setup
    ```
-   This creates `.venv` with Pillow, numpy and `ocrmac` (the bridge to Apple's text recognition). The bots also run it on first use if it's missing.
-5. **Check it can see the screen.** Open the event screen in the game, then run the `check` command for that bot (below). It prints what the bot reads.
+   It installs the Python packages, finds (or starts) the emulator, and checks the screen size, the emulator's speed and that the game is installed. If the emulator has too little memory it offers to raise it (the emulator restarts).
+
+Then, every time: **open the game on any screen and run `./critters fish`.** The bot opens the Fishing Contest itself (from the town, Pinball, or with the game closed) and closes shop offers on the way without buying anything.
+
+With one device running, the runner uses it. With several, pick one with `--device <id>` (ids from `adb devices`). A USB phone with USB debugging on works too: `./critters --phone fish`.
+
 ### Team setup (optional, for team bait drops)
 
 Hand players only need this part plus Python 3.10 or newer; they can skip the bot setup above.
@@ -78,10 +81,7 @@ Hand players only need this part plus Python 3.10 or newer; they can skip the bo
    ```
    Optionally set `"event_ends": "2026-12-13T22:00:00+08:00"` in `team.json` to turn on the last-hour rule.
 2. They send `team.json` to each teammate privately. It holds the team key, so it's never committed.
-3. Each teammate puts it in their copy of the repo and says who they are:
-   ```bash
-   ./critters team me jy06
-   ```
+3. Each teammate puts it in their copy of the repo. The bot works out which teammate it is from the Mac's name (Tailscale names a Mac after it). If it can't, or guesses wrong, set it with `./critters team me jy06`.
 4. Check the logic works: `./critters team test` (no emulator or network needed).
 
 ## The runner
@@ -89,8 +89,9 @@ Hand players only need this part plus Python 3.10 or newer; they can skip the bo
 Everything goes through one script, `critters`:
 
 ```bash
-./critters setup                    # create the Python environment
-./critters fish check|bait N|plan   # Fishing Contest bot
+./critters setup                    # one-time checks; fixes what it can
+./critters fish                     # play the Fishing Contest (the team plan)
+./critters fish bait N | check      # fish at x1 until N baits | print what the bot reads
 ./critters artifact [--check|--offline|--max-runs N]   # Artifact Adventure bot
 ./critters team init|me|test        # team bait drops (see below)
 ./critters member                   # join team bait drops while fishing by hand
@@ -100,16 +101,16 @@ Everything goes through one script, `critters`:
 ./critters stop                     # stop a running bot after its current step
 ```
 
-It starts the `CoC_Bot` emulator if it isn't running, keeps its screen on, and keeps the Mac awake while a bot plays. Put `--phone` first to use a USB phone instead (`./critters --phone fish plan`); its id is saved in `.serial`. Put `--device <id>` first to use any device by its id from `adb devices` (`./critters --device emulator-5554 fish plan`); `SERIAL=<id>` does the same.
+It uses the only running device, or starts the `CoC_Bot` emulator (another name: `AVD=<name>`), keeps its screen on, and keeps the Mac awake while a bot plays. Put `--phone` first to use a USB phone instead (`./critters --phone fish`); its id is saved in `.serial`. Put `--device <id>` first to use any device by its id from `adb devices` (`./critters --device emulator-5554 fish`); `SERIAL=<id>` does the same.
 
 ## Fishing bot (`fish.py`)
 
-Open Pinball → the fish icon in the right column, so the Fishing Contest screen is showing, then:
+Open the game on any screen, then:
 
 ```bash
-./critters fish check      # print what the bot reads: button, rods, luck, multiplier, baits held
+./critters fish            # play the team plan until rods run out (same as: fish plan)
 ./critters fish bait 4     # fish at x1 until 4 baits are caught, then stop
-./critters fish plan       # play the team plan until rods run out
+./critters fish check      # print what the bot reads on the current screen: button, rods, luck, multiplier, baits held
 ```
 
 **The plan** (from a simulation of the event's published odds):
@@ -123,7 +124,7 @@ Open Pinball → the fish icon in the right column, so the Fishing Contest scree
 - Taps when the fish bites. If the reel-in mini-game starts, it tracks the float (it bounces at a steady speed), predicts when it will be inside the yellow zone, and taps then. The zone moves after each hit, so it repeats until the fish is landed.
 - Reads the catch popup: species and weight. At the start it reads the team's Collections (best weight per species and the total value), and logs every catch that beats a team record. A catch more than 5x the team record is treated as a misread: logged as IGNORED, with the popup saved to `shots/`.
 - Claims rewards when the red dot shows, pressing only green buttons labelled Claim, Confirm, OK and similar. Shop buttons with prices are never pressed.
-- If it ends up on the Pinball screen, it goes back into the Fishing Contest.
+- Finds its way to the Fishing Contest at the start and whenever it ends up elsewhere: opens the game if it's closed, goes town → Pinball → Fishing Contest, and closes shop offers with their X. If the game says it's logged in on another device, it stops and tells you rather than pressing Restart (that would log your phone out).
 
 **Files it writes:** `fish_log.csv` (one row per cast: time, cast and mini-game seconds, taps, multiplier, luck, rods, species, kg, record), and screenshots in `shots/` when something can't be read.
 
@@ -135,7 +136,7 @@ Open Pinball → the fish icon in the right column, so the Fishing Contest scree
 
 ## Team bait drops
 
-A bait gives the whole team +1 luck for 10 minutes, up to 4 at once, so it pays to drop 4 together. With `team.json` present, `./critters fish plan` coordinates with teammates' bots over the network: when the team holds 4 baits between them and none are active, they agree who drops what and drop at the same moment. In a simulation of 4 players with about 3,100 rods each, this gave 15% more full windows than each bot waiting for 4 of its own, and they started earlier.
+A bait gives the whole team +1 luck for 10 minutes, up to 4 at once, so it pays to drop 4 together. With `team.json` present, `./critters fish` coordinates with teammates' bots over the network: when the team holds 4 baits between them and none are active, they agree who drops what and drop at the same moment. In a simulation of 4 players with about 3,100 rods each, this gave 15% more full windows than each bot waiting for 4 of its own, and they started earlier.
 
 ```mermaid
 sequenceDiagram
@@ -158,7 +159,7 @@ sequenceDiagram
 - **In the last hour of the event** (set `event_ends` in `team.json`), the team drops whatever it holds.
 - Every call is logged to `team_log.csv`.
 
-Set it up with [Team setup](#team-setup-optional-for-team-bait-drops). Then bots run `./critters fish plan` as usual. Hand players run `./critters member`, type `+` each time they catch a bait, and press Enter when a drop call pops up.
+Set it up with [Team setup](#team-setup-optional-for-team-bait-drops). Then bots run `./critters fish` as usual. Hand players run `./critters member`, type `+` each time they catch a bait, and press Enter when a drop call pops up.
 
 To check the logic on one Mac without an emulator, run `./critters team test`. It plays out 22 situations with pretend teammates (pooling, an offline teammate, outsiders dropping, lost messages, two leaders at once, hand players who don't answer).
 
