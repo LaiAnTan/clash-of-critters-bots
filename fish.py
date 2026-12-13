@@ -28,6 +28,7 @@ MULTS = [1, 2, 3, 5, 10, 20, 50, 100, 200]   # order the multiplier button cycle
 ROD_AT = {1: 800_000, 2: 2_200_000, 3: 5_600_000}   # points that unlock the next rod, by current rod level
 LUCK_RECHECK = 90         # s between Luck panel reads, to notice a teammate's scatter in time
 POINTS_RECHECK = 150      # casts between Rewards-panel reads of the points total, to correct the running estimate
+ROD_DROP_MAX = 60          # most rods a read may drop by since the last one (3 casts at x20); more is a misread
 CLAIM_RETRIES = 3           # extra Rewards checks when a claim did not bring the next rod
 ROD_LEVEL = {'basic': 1, 'purple': 2, 'gold': 3}   # for FISH_UNTIL; the Luck panel shows the rod's level as +N
 
@@ -729,7 +730,11 @@ class Fisher:
         if img is None:
             return None
         rods = read_int(img, 'rods')
-        if self.rods is not None and (rods is None or not self.rods - 400 <= rods <= self.rods):
+        if self.rods is not None and rods is not None and len(str(rods)) > 1:
+            ok = lambda n: self.rods - ROD_DROP_MAX <= n <= self.rods
+            if not ok(rods) and ok(int(str(rods)[1:])):
+                rods = int(str(rods)[1:])    # the rod icon read as a leading digit, joined on ("3633" for 633)
+        if self.rods is not None and (rods is None or not self.rods - ROD_DROP_MAX <= rods <= self.rods):
             rods = self.rods                 # misread (a popup over the counter): keep the last good value
         self.rods = rods
         self.baits = (read_int(img, 'bait') or 0) - self.pretend_dropped
