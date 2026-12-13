@@ -25,7 +25,7 @@ BOX = dict(rods=(495, 2165, 650, 2245), mult=(680, 1910, 800, 2020), luck=(50, 1
 CONFIRM_WORDS = ('claim', 'confirm', 'ok', 'okay', 'collect', 'got it', 'continue', 'receive')  # green buttons it may press
 REWARD_DOT = (1035, 2065)          # red dot on the Rewards button when something can be claimed
 MULTS = [1, 2, 3, 5, 10, 20, 50, 100, 200]   # order the multiplier button cycles through
-ROD_LEVEL = {'basic': 1, 'purple': 2, 'gold': 3}   # anything else counts as the final rod (4)
+ROD_LEVEL = {'basic': 1, 'purple': 2, 'gold': 3}   # for FISH_UNTIL; the Luck panel shows the rod's level as +N
 
 # the plan, from the "Fishing Contest: Team Plan" doc
 PLAN = dict(
@@ -376,15 +376,23 @@ class Fisher:
     def luck_panel(self):
         """(luck level, rod level) read off the Luck panel"""
         self.tap('luck'); time.sleep(2)
-        lines = [l[0].lower() for l in ocr.read(self.shot())]
+        boxes = ocr.read(self.shot())
         self.tap('close'); time.sleep(1.5)
         lvl = rod = None
-        for l in lines:
-            m = re.search(r'lv\w*\.?\s*(\d)', l)
-            if 'luck' in l and m:
+        plus = [(int(m.group(1)), (b[2] + b[4]) / 2) for b in boxes if (m := re.fullmatch(r'\s*\+\s*(\d)\s*', b[0]))]
+        baits = 0
+        for t, x0, y0, x1, y1 in boxes:
+            t = t.lower()
+            m = re.search(r'lv\w*\.?\s*(\d)', t)
+            if 'luck' in t and m:
                 lvl = int(m.group(1))
-            if 'fishing rod' in l:
-                rod = next((v for n, v in ROD_LEVEL.items() if n in l), 4)
+            if 'bait' in t and 'scatter' in t:
+                baits += 1
+            elif 'rod' in t:                                 # "+2 | Use Premium Rod": the +N on the same row
+                row = [n for n, y in plus if abs(y - (y0 + y1) / 2) < 40]
+                rod = row[0] if row else rod
+        if rod is None and lvl is not None:
+            rod = lvl - baits                                # every other row is a scattered bait (+1 each)
         return lvl, rod
 
     def claim_rewards(self):
@@ -699,7 +707,9 @@ def run_plan(f, link=None):
     if s is None:
         f.say('Start on the Fishing Contest screen.'); return
     _, start_rods, _, _ = s
-    rod = f.rod_level() or 1
+    rod = f.rod_level()
+    if not rod:
+        f.say("Stopped: couldn't read the rod level from the Luck panel."); return
     target = 3 if (start_rods or 0) >= PLAN['gold_rod_from'] else 2
     if os.environ.get('FISH_UNTIL'):                  # e.g. FISH_UNTIL=gold: override the plan's target rod
         target = ROD_LEVEL[os.environ['FISH_UNTIL'].lower()]
@@ -767,22 +777,37 @@ def drop_baits(f, n):
         f.pretend_dropped += n; f.baits -= n
         f.say(f'PRETEND drop of {n} bait(s); holding {f.baits}')
         return n
+    start = f.baits
     for i in range(n):
-        before = f.baits
-        f.tap('bait', jitter=6); time.sleep(2)
-        img = f.shot()
-        lines = ocr.read(img)
-        if any(w in l[0].lower() for l in lines for w in ('buy', 'purchase', 'gem')):
-            lines = []                                   # never press anything on a shop screen
-        ok = sorted((l for l in lines if l[0].strip().lower().startswith('scatter')), key=lambda l: l[2])
-        if ok:                                           # "Scatter Bait" sits above "Notify Team"
-            _, x0, y0, x1, y1 = ok[0]
-            f.say(f'bait {i + 1}/{n}: pressing "{ok[0][0]}"')
-            f.ph.tap_at((x0 + x1) / 2, (y0 + y1) / 2, 6); time.sleep(2)
-        if f.status() is None or f.baits >= before:
-            img.save(os.path.join(HERE, 'shots', f'fish_nodrop_{int(time.time())}.png'))   # the screen after the bait tap
-            f.say(f'Tapped the bait button but the count stayed at {before} (screenshot saved). Drop by hand.')
-            return i
+        before = start - i
+        for attempt in range(3):                         # right after a scatter the first tap can be ignored
+            f.tap('bait', jitter=6); time.sleep(2)
+            img = f.shot()
+            lines = ocr.read(img)
+            if any(w in l[0].lower() for l in lines for w in ('buy', 'purchase', 'gem')):
+                lines = []                               # never press anything on a shop screen
+            ok = sorted((l for l in lines if l[0].strip().lower().startswith('scatter')), key=lambda l: l[2])
+            if ok or not on_fishing_screen(img):
+                break
+        if not ok:
+            img.save(os.path.join(HERE, 'shots', f'fish_nodrop_{int(time.time())}.png'))
+            sys.exit('Stopped: no "Scatter Bait" button after tapping the bait button (screenshot saved).')
+        _, x0, y0, x1, y1 = ok[0]                        # "Scatter Bait" sits above "Notify Team"
+        f.say(f'bait {i + 1}/{n}: pressing "{ok[0][0]}"')
+        f.ph.tap_at((x0 + x1) / 2, (y0 + y1) / 2, 6)
+        # after scattering, only look (no taps) until the fishing screen is back with one bait fewer:
+        # walking "home" from whatever shows up here once ended on the Friends screen
+        for k in range(10):
+            time.sleep(1)
+            img = f.shot()
+            img.save(os.path.join(HERE, 'shots', f'fish_scatter_{int(time.time())}_{k}.png'))
+            held = (read_int(img, 'bait') or 0) if on_fishing_screen(img) else None   # the button goes at 0
+            if held is not None and held < before:
+                f.baits = before - 1      # the button can vanish for a moment right after a scatter: count down
+                break
+        else:
+            sys.exit(f'Stopped after scattering bait {i + 1}: not back on the fishing screen with fewer baits '
+                     '(screenshots in shots/fish_scatter_*). Finish by hand.')
     return n
 
 
