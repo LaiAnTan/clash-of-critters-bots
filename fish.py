@@ -28,6 +28,7 @@ MULTS = [1, 2, 3, 5, 10, 20, 50, 100, 200]   # order the multiplier button cycle
 ROD_AT = {1: 800_000, 2: 2_200_000, 3: 5_600_000}   # points that unlock the next rod, by current rod level
 LUCK_RECHECK = 90         # s between Luck panel reads, to notice a teammate's scatter in time
 POINTS_RECHECK = 150      # casts between Rewards-panel reads of the points total, to correct the running estimate
+CLAIM_RETRIES = 3           # extra Rewards checks when a claim did not bring the next rod
 ROD_LEVEL = {'basic': 1, 'purple': 2, 'gold': 3}   # for FISH_UNTIL; the Luck panel shows the rod's level as +N
 
 # the plan, from the "Fishing Contest: Team Plan" doc
@@ -269,6 +270,7 @@ class Fisher:
         self.rods = None
         self.luck = None           # luck level from the last Luck panel read
         self.luck_until = 0.0      # when to read the Luck panel again
+        self.claim_retry = 0       # claims made that didn't bring the next rod: check Rewards again without waiting for the red dot
         new = not os.path.exists(LOG)
         self.log = open(LOG, 'a', newline='')
         self.w = csv.writer(self.log)
@@ -411,12 +413,21 @@ class Fisher:
 
     def claim_rewards(self):
         self.tap('rewards'); time.sleep(2)
-        claimed = 0
+        claimed = reopened = 0
         for _ in range(10):
             img = self.shot()
-            hits = [l for l in ocr.read(img) if l[0].strip().lower().startswith('claim')]
+            lines = ocr.read(img)
+            hits = [l for l in lines if l[0].strip().lower().startswith('claim')]
             if not hits:
+                if on_fishing_screen(img) or not any(l[0].lower().startswith('reach') for l in lines):
+                    if claimed and reopened < 2:        # a claim's pop-up closed the panel: look for the rest
+                        reopened += 1
+                        if self.status() is None:
+                            break
+                        self.tap("rewards"); time.sleep(3)
+                        continue
                 break
+            img.save(os.path.join(HERE, 'shots', f'fish_claim_{int(time.time())}.png'))
             t, x0, y0, x1, y1 = hits[0]
             self.ph.tap_at((x0 + x1) / 2, (y0 + y1) / 2, 6)
             claimed += 1
@@ -426,6 +437,23 @@ class Fisher:
         if claimed:
             self.say(f'claimed {claimed} reward(s)')
         return claimed
+
+    def claim_rod(self, rod):
+        """claim Rewards and return the rod level after. If the points were enough but the rod didn't change
+        (another tier was claimed first, or the panel closed early), check again next cast instead of waiting
+        for the red dot, which the game doesn't always show for a tier still unclaimed."""
+        self.claim_rewards()
+        new = self.rod_level() or rod
+        self.points = None                 # read again for the next rod
+        if new > rod:
+            self.claim_retry = 0
+        elif self.claim_retry < CLAIM_RETRIES:
+            self.claim_retry += 1
+            self.say(f'still rod level {rod} after claiming; checking Rewards again ({self.claim_retry}/{CLAIM_RETRIES})')
+        else:
+            self.claim_retry = 0
+            self.say(f'still rod level {rod} after {CLAIM_RETRIES} claims; claim the rod by hand (screenshots in shots/)')
+        return new
 
     def confirm_popups(self):
         """after a claim: press the green button on any reward pop-up (Claim/Confirm/OK...), else close it,
@@ -736,8 +764,8 @@ def run_bait(f, n):
             f.finish(); f.say('Out of rods.'); return
         if mult != 1 and not f.set_mult(1):
             return
-        if reward_ready(img) and f.rod_reward_due(f.rod or f.rod_level()):
-            f.claim_rewards()
+        if (reward_ready(img) or f.claim_retry) and f.rod_reward_due(f.rod or f.rod_level()):
+            f.claim_rod(f.rod)
             continue
         catch = f.cast(1, luck, rods)
         f.say(f'#{f.casts} rods {rods} luck {luck}: {catch or "(nothing read)"}')
@@ -771,10 +799,8 @@ def run_plan(f, link=None):
         img, rods, luck, mult = s
         if rods is not None and rods < 1:
             f.finish(); f.say('Out of rods.'); return
-        if reward_ready(img) and f.rod_reward_due(rod):
-            if f.claim_rewards():
-                rod = f.rod_level() or rod
-                f.points = None          # read again for the next rod
+        if (reward_ready(img) or f.claim_retry) and f.rod_reward_due(rod):
+            rod = f.claim_rod(rod)
             continue
         active = max(0, (luck or rod) - rod)
         if link:
