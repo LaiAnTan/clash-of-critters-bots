@@ -25,6 +25,9 @@ BOX = dict(rods=(495, 2165, 650, 2245), mult=(680, 1910, 800, 2020), luck=(50, 1
 CONFIRM_WORDS = ('claim', 'confirm', 'ok', 'okay', 'collect', 'got it', 'continue', 'receive')  # green buttons it may press
 REWARD_DOT = (1035, 2065)          # red dot on the Rewards button when something can be claimed
 MULTS = [1, 2, 3, 5, 10, 20, 50, 100, 200]   # order the multiplier button cycles through
+ROD_AT = {1: 800_000, 2: 2_200_000, 3: 5_600_000}   # points that unlock the next rod, by current rod level
+LUCK_RECHECK = 90         # s between Luck panel reads, to notice a teammate's scatter in time
+POINTS_RECHECK = 150      # casts between Rewards-panel reads of the points total, to correct the running estimate
 ROD_LEVEL = {'basic': 1, 'purple': 2, 'gold': 3}   # for FISH_UNTIL; the Luck panel shows the rod's level as +N
 
 # the plan, from the "Fishing Contest: Team Plan" doc
@@ -254,10 +257,14 @@ class Fisher:
         self.ph = ph
         self.baits = 0             # baits held, read from the bait button on every status()
         self.pretend_dropped = 0
+        self.points = None         # estimated points total: read off the Rewards panel, plus each catch since
+        self.points_age = 0        # casts since the points were last read
+        self.rod = None            # rod level, once read
         self.casts = 0
         self.best, self.start_best, self.gains, self.team_start = {}, {}, {}, None
         self.rods = None
-        self.luck = None           # (thumbnail, level) of the last luck read
+        self.luck = None           # luck level from the last Luck panel read
+        self.luck_until = 0.0      # when to read the Luck panel again
         new = not os.path.exists(LOG)
         self.log = open(LOG, 'a', newline='')
         self.w = csv.writer(self.log)
@@ -354,13 +361,13 @@ class Fisher:
         return False
 
     def luck_level(self, img):
-        """the clover's number; opens the Luck panel to read it only when the clover changes"""
-        t = sig(img, 'luck')
-        if self.luck and same(self.luck[0], t):
-            return self.luck[1]
-        lvl, _ = self.luck_panel()
-        self.luck = (t, lvl)
-        return lvl
+        """the luck level, read off the Luck panel. The clover's digit can't be read reliably (OCR fails on it,
+        and 4 and 6 look alike as thumbnails), so the panel is read again every LUCK_RECHECK seconds, just
+        after the next bait's timer runs out, and after our own scatters (they set luck_until to 0)."""
+        if self.luck is not None and time.time() < self.luck_until:
+            return self.luck
+        self.luck, _ = self.luck_panel()
+        return self.luck
 
     def dismiss(self, attempts=3):
         """close a popup by tapping the dim area at the top, never the bottom: the event's own X sits there,
@@ -380,8 +387,10 @@ class Fisher:
         self.tap('close'); time.sleep(1.5)
         lvl = rod = None
         plus = [(int(m.group(1)), (b[2] + b[4]) / 2) for b in boxes if (m := re.fullmatch(r'\s*\+\s*(\d)\s*', b[0]))]
-        baits = 0
+        baits, left = 0, []
         for t, x0, y0, x1, y1 in boxes:
+            if (m := re.search(r'(\d{1,2}):(\d{2})', t)):   # a bait's time left
+                left.append(int(m.group(1)) * 60 + int(m.group(2)))
             t = t.lower()
             m = re.search(r'lv\w*\.?\s*(\d)', t)
             if 'luck' in t and m:
@@ -393,6 +402,7 @@ class Fisher:
                 rod = row[0] if row else rod
         if rod is None and lvl is not None:
             rod = lvl - baits                                # every other row is a scattered bait (+1 each)
+        self.luck, self.luck_until = lvl, time.time() + min([LUCK_RECHECK] + [t + 3 for t in left])
         return lvl, rod
 
     def claim_rewards(self):
@@ -430,6 +440,29 @@ class Fisher:
                 img.save(os.path.join(HERE, 'shots', f'fish_reward_{int(time.time())}.png'))
                 self.tap('close', jitter=6)
             time.sleep(2)
+
+    def rod_reward_due(self, rod):
+        """True when the points have reached the next rod, so Rewards should be claimed. Other rewards are left
+        for the player. Reads the points total at the top of the Rewards panel only when the running estimate
+        says the rod may be due (or now and then, to correct it)."""
+        need = ROD_AT.get(rod)
+        if need is None:
+            return False
+        if self.points is not None and self.points < need and self.points_age < POINTS_RECHECK:
+            return False
+        self.tap('rewards'); time.sleep(2)
+        img = self.shot()
+        tops = [l for l in ocr.read(img) if l[2] < 130 and 350 < (l[1] + l[3]) / 2 < 800]
+        nums = [int(m.group().replace(',', '')) for l in tops if (m := re.search(r'\d{1,3}(?:,\d{3})+', l[0]))]
+        self.close_panel()
+        self.points_age = 0
+        if not nums:
+            img.save(os.path.join(HERE, 'shots', f'fish_points_{int(time.time())}.png'))
+            self.say("couldn't read the points on the Rewards panel; claiming so the rod isn't missed")
+            return True
+        self.points = nums[0]
+        self.say(f'points {self.points:,}: next rod at {need:,}' + (' -> claiming' if self.points >= need else ''))
+        return self.points >= need
 
     def close_panel(self):
         for _ in range(5):
@@ -515,7 +548,8 @@ class Fisher:
         self.say(self.summary())
 
     def rod_level(self):
-        return self.luck_panel()[1]
+        self.rod = self.luck_panel()[1]
+        return self.rod
 
     def cast(self, mult, luck, rods):
         """one cast: tap, wait for the bite, reel, play the mini-game, read the catch.
@@ -637,6 +671,10 @@ class Fisher:
         low = catch.lower()
         rec = 'personal' if 'personal' in low else ('team' if 'record' in low else '')
         self.record(self.t_cast, taps, mult, luck, rods, name, kg, catch[:120], rec)
+        vals = [int(t.replace(',', '')) for t in re.findall(r'(?<![\d.,])\d{1,3}(?:,\d{3})*(?![\d.,%])', catch)]
+        if self.points is not None:
+            self.points += max(vals, default=0) * mult   # the largest plain number: overestimating only costs a look
+        self.points_age += 1
         for _ in range(12):                  # small catches close by themselves; records wait for a tap
             img = self.shot()
             if on_fishing_screen(img):
@@ -690,7 +728,7 @@ def run_bait(f, n):
             f.finish(); f.say('Out of rods.'); return
         if mult != 1 and not f.set_mult(1):
             return
-        if reward_ready(img):
+        if reward_ready(img) and f.rod_reward_due(f.rod or f.rod_level()):
             f.claim_rewards()
             continue
         catch = f.cast(1, luck, rods)
@@ -725,9 +763,10 @@ def run_plan(f, link=None):
         img, rods, luck, mult = s
         if rods is not None and rods < 1:
             f.finish(); f.say('Out of rods.'); return
-        if reward_ready(img):
+        if reward_ready(img) and f.rod_reward_due(rod):
             if f.claim_rewards():
                 rod = f.rod_level() or rod
+                f.points = None          # read again for the next rod
             continue
         active = max(0, (luck or rod) - rod)
         if link:
@@ -778,6 +817,7 @@ def drop_baits(f, n):
         f.say(f'PRETEND drop of {n} bait(s); holding {f.baits}')
         return n
     start = f.baits
+    f.luck_until = 0                                     # luck changes: read the panel again next time
     for i in range(n):
         before = start - i
         for attempt in range(3):                         # right after a scatter the first tap can be ignored
