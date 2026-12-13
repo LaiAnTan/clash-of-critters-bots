@@ -118,6 +118,7 @@ Open the game on any screen, then:
 **The plan** (from a simulation of the event's published odds):
 - Fish at x1. Hold baits until the team has 4, then drop all 4 together.
 - While 4 baits are active (10 minutes), fish at x20 until the next rod upgrade: Purple under 2,500 rods, Gold from 2,500 to 4,000. With 3 active, x20 is still fine; with 1 or 2, use x1.
+- `FISH_UNTIL=gold ./critters fish` keeps x20 during bait until the Gold rod whatever your rod count (or `purple`).
 - Claim rod upgrades as soon as they unlock. With 1,000 rods or fewer, fish x1 the whole time.
 - Luck = rod level + active baits. A bait is about 1 in 333 rods.
 

@@ -701,6 +701,8 @@ def run_plan(f, link=None):
     _, start_rods, _, _ = s
     rod = f.rod_level() or 1
     target = 3 if (start_rods or 0) >= PLAN['gold_rod_from'] else 2
+    if os.environ.get('FISH_UNTIL'):                  # e.g. FISH_UNTIL=gold: override the plan's target rod
+        target = ROD_LEVEL[os.environ['FISH_UNTIL'].lower()]
     big_ok = (start_rods or 0) > PLAN['x1_only_below']
     f.say(f'Plan: {start_rods} rods, rod level {rod}, x{PLAN["big_mult"]} during bait until rod level {target}'
           if big_ok else f'Plan: {start_rods} rods, x1 only')
@@ -732,7 +734,8 @@ def run_plan(f, link=None):
         solo = link is None or (link.alone() and not link.holding())
         if solo and f.baits >= PLAN['hold'] and active == 0:
             f.say(f'holding {f.baits} baits: dropping {PLAN["hold"]} now (solo)')
-            drop_baits(f, PLAN['hold'])
+            if drop_baits(f, PLAN['hold']) < PLAN['hold']:
+                f.say('Stopped: the drop did not go through. Drop the baits by hand, then start again.'); return
             continue
         want = 1
         if big_ok and rod < target and active >= PLAN['min_active'] and (rods or 0) >= PLAN['big_mult']:
@@ -758,7 +761,8 @@ def carry_out(f, order, rod):
 
 def drop_baits(f, n):
     """Drop n baits by tapping the bait button above Rewards; returns how many were dropped (checked by the
-    count going down). FISH_PRETEND_DROP=1 only pretends. NOT VERIFIED: a drop hasn't been tried yet."""
+    count going down). FISH_PRETEND_DROP=1 only pretends. Presses "Scatter Bait" (not "Notify Team") on the confirmation screen.
+    NOT VERIFIED: a drop hasn't been tried yet."""
     if PRETEND_DROP:
         f.pretend_dropped += n; f.baits -= n
         f.say(f'PRETEND drop of {n} bait(s); holding {f.baits}')
@@ -766,8 +770,17 @@ def drop_baits(f, n):
     for i in range(n):
         before = f.baits
         f.tap('bait', jitter=6); time.sleep(2)
+        img = f.shot()
+        lines = ocr.read(img)
+        if any(w in l[0].lower() for l in lines for w in ('buy', 'purchase', 'gem')):
+            lines = []                                   # never press anything on a shop screen
+        ok = sorted((l for l in lines if l[0].strip().lower().startswith('scatter')), key=lambda l: l[2])
+        if ok:                                           # "Scatter Bait" sits above "Notify Team"
+            _, x0, y0, x1, y1 = ok[0]
+            f.say(f'bait {i + 1}/{n}: pressing "{ok[0][0]}"')
+            f.ph.tap_at((x0 + x1) / 2, (y0 + y1) / 2, 6); time.sleep(2)
         if f.status() is None or f.baits >= before:
-            f.shot().save(os.path.join(HERE, 'shots', f'fish_nodrop_{int(time.time())}.png'))
+            img.save(os.path.join(HERE, 'shots', f'fish_nodrop_{int(time.time())}.png'))   # the screen after the bait tap
             f.say(f'Tapped the bait button but the count stayed at {before} (screenshot saved). Drop by hand.')
             return i
     return n
