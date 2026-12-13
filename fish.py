@@ -88,7 +88,10 @@ def read_int(img, k):
         txt = ' '.join(l[0] for l in ocr.read(c)).replace('O', '0').replace('o', '0')
         nums = re.findall(r'\d[\d,]*', txt)          # the last number: an icon on the left can read as a digit
         if nums:
-            return int(nums[-1].replace(',', ''))
+            n = nums[-1]
+            if len(n) >= 4 and ',' not in n:         # the game writes 1,000 and up with a comma: a 4th digit
+                n = n[1:]                            # without one is the icon joined on ("3229" for 229)
+            return int(n.replace(',', ''))
     return None
 
 
