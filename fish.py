@@ -592,12 +592,15 @@ class Fisher:
         self.rod = self.luck_panel()[1]
         return self.rod
 
-    def cast(self, mult, luck, rods):
+    def cast(self, mult, luck, rods, img=None):
         """one cast: tap, wait for the bite, reel, play the mini-game, read the catch.
+        img: a screenshot just taken by status(); when it already shows the fishing screen at this multiplier,
+        the two checks below are skipped (each screenshot costs ~0.75 s).
         Returns the catch text, 'escaped', or None if nothing happened."""
-        if not on_fishing_screen(self.shot()):
+        ready = img is not None and on_fishing_screen(img) and self.mult(img) == mult
+        if not ready and not on_fishing_screen(self.shot()):
             return None                  # the caller's status() walks back to the fishing screen
-        if not self.wait_for(lambda i: self.mult(i) == mult, 3, every=0.5):
+        if not ready and not self.wait_for(lambda i: self.mult(i) == mult, 3, every=0.5):
             if not on_fishing_screen(self.shot()):
                 return None
             sys.exit(f'Stopped: the multiplier button does not show x{mult}; not casting.')
@@ -776,7 +779,7 @@ def run_bait(f, n):
         if (reward_ready(img) or f.claim_retry) and f.rod_reward_due(f.rod or f.rod_level()):
             f.claim_rod(f.rod)
             continue
-        catch = f.cast(1, luck, rods)
+        catch = f.cast(1, luck, rods, img if mult == 1 else None)
         f.say(f'#{f.casts} rods {rods} luck {luck}: {catch or "(nothing read)"}')
         if f.stop_requested():
             f.say('Stopped by STOP file.'); return
@@ -841,7 +844,7 @@ def run_plan(f, link=None):
             want = PLAN['big_mult']
         if mult != want and not f.set_mult(want):
             return
-        catch = f.cast(want, luck, rods)
+        catch = f.cast(want, luck, rods, img if mult == want else None)
         f.say(f'#{f.casts} x{want} rods {rods} luck {luck} (bait {active}): {catch or "(nothing read)"}')
         if f.stop_requested():
             f.say('Stopped by STOP file.'); return
