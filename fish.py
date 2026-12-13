@@ -28,7 +28,7 @@ MULTS = [1, 2, 3, 5, 10, 20, 50, 100, 200]   # order the multiplier button cycle
 ROD_AT = {1: 800_000, 2: 2_200_000, 3: 5_600_000}   # points that unlock the next rod, by current rod level
 LUCK_RECHECK = 90         # s between Luck panel reads, to notice a teammate's scatter in time
 POINTS_RECHECK = 150      # casts between Rewards-panel reads of the points total, to correct the running estimate
-ROD_DROP_MAX = 60          # most rods a read may drop by since the last one (3 casts at x20); more is a misread
+ROD_DROP_CASTS = 3         # a read may drop by at most this many casts' worth of rods since the last one; more is a misread
 CLAIM_RETRIES = 3           # extra Rewards checks when a claim did not bring the next rod
 ROD_LEVEL = {'basic': 1, 'purple': 2, 'gold': 3}   # for FISH_UNTIL; the Luck panel shows the rod's level as +N
 
@@ -273,6 +273,7 @@ class Fisher:
         self.casts = 0
         self.best, self.start_best, self.gains, self.team_start = {}, {}, {}, None
         self.rods = None
+        self.rod_rejected, self.last_mult = None, 1
         self.luck = None           # luck level from the last Luck panel read
         self.luck_until = 0.0      # when to read the Luck panel again
         self.claim_retry = 0       # claims made that didn't bring the next rod: check Rewards again without waiting for the red dot
@@ -744,12 +745,19 @@ class Fisher:
         if img is None:
             return None
         rods = read_int(img, 'rods')
-        if self.rods is not None and rods is not None and len(str(rods)) > 1:
-            ok = lambda n: self.rods - ROD_DROP_MAX <= n <= self.rods
-            if not ok(rods) and ok(int(str(rods)[1:])):
+        if self.rods is not None:
+            drop = ROD_DROP_CASTS * max(self.mult(img) or 1, self.last_mult)
+            ok = lambda n: self.rods - drop <= n <= self.rods
+            if rods is not None and len(str(rods)) > 1 and not ok(rods) and ok(int(str(rods)[1:])):
                 rods = int(str(rods)[1:])    # the rod icon read as a leading digit, joined on ("3633" for 633)
-        if self.rods is not None and (rods is None or not self.rods - ROD_DROP_MAX <= rods <= self.rods):
-            rods = self.rods                 # misread (a popup over the counter): keep the last good value
+            if rods is None or not ok(rods):
+                prev, self.rod_rejected = self.rod_rejected, rods
+                if rods is None or prev is None or not 0 <= prev - rods <= drop:
+                    rods = self.rods         # misread (a popup over the counter): keep the last good value
+                # two rejected reads that agree: the last good value was the misread, so take the new one
+            else:
+                self.rod_rejected = None
+        self.last_mult = self.mult(img) or 1
         self.rods = rods
         self.baits = (read_int(img, 'bait') or 0) - self.pretend_dropped
         return img, rods, self.luck_level(img), self.mult(img)
