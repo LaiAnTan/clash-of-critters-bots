@@ -77,9 +77,9 @@ def white_text(crop, scale=3):
 
 
 def read_int(img, k):
-    txt = ' '.join(l[0] for l in ocr.read(white_text(box(img, k))))
-    digits = ''.join(c for c in txt.replace('O', '0').replace('o', '0') if c.isdigit())
-    return int(digits) if digits else None
+    txt = ' '.join(l[0] for l in ocr.read(white_text(box(img, k)))).replace('O', '0').replace('o', '0')
+    nums = re.findall(r'\d[\d,]*', txt)              # the last number: an icon on the left can read as a digit
+    return int(nums[-1].replace(',', '')) if nums else None
 
 
 def kg_of(img, line):
