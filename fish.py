@@ -37,6 +37,7 @@ PLAN = dict(
     big_mult=20,          # multiplier while baits are up
     min_active=3,         # use big_mult when at least this many baits are active (team luck from bait)
     hold=4,               # drop our own baits only once we hold this many, all at once
+    use_up_at=50,         # rods left when every bait still held is dropped, so none are left when the rods run out
     x1_only_below=1000,   # with this many rods or fewer at the start, never leave x1
     gold_rod_from=2500,   # with this many rods or more, keep big_mult until the Gold rod, else Purple
 )
@@ -799,7 +800,7 @@ def run_plan(f, link=None):
     f.say(f'Plan: {start_rods} rods, rod level {rod}, x{PLAN["big_mult"]} during bait until rod level {target}'
           if big_ok else f'Plan: {start_rods} rods, x1 only')
     f.snapshot()
-    order, last_line = None, ''
+    order, last_line, used_up = None, '', False
     while True:
         s = f.status()
         if s is None:
@@ -821,6 +822,13 @@ def run_plan(f, link=None):
             dropped = carry_out(f, order, rod)
             link.done(order.call_id, dropped)
             order = None
+            continue
+        if not used_up and rods is not None and rods <= PLAN['use_up_at'] and f.baits > 0:
+            used_up = True                   # once: near the end, a held bait is worth more dropped than kept
+            n = f.baits
+            f.say(f'{rods} rods left: dropping all {n} held bait(s) so none go unused')
+            if drop_baits(f, n) < n:
+                f.say("couldn't drop every bait; fishing on")
             continue
         solo = link is None or (link.alone() and not link.holding())
         if solo and f.baits >= PLAN['hold'] and active == 0:
