@@ -17,7 +17,7 @@ from team import Link, drop_count, load_team
 
 # ----------------------------------------------------------------- settings
 REF_W, REF_H = 1080, 2400          # tap points and boxes below are on this screen size
-PT = dict(dismiss=(540, 230), pinball_tab=(970, 2300), offer_close=(1003, 338), collections=(110, 2130), cast=(540, 2050), mult=(735, 1965), luck=(110, 1940), rewards=(960, 2130), close=(540, 2300),
+PT = dict(dismiss=(540, 230), pinball_tab=(970, 2300), offer_close=(1003, 338), event_close=(540, 2350), collections=(110, 2130), cast=(540, 2050), mult=(735, 1965), luck=(110, 1940), rewards=(960, 2130), close=(540, 2300),
           bait=(965, 1950))     # bait button above Rewards; only there while holding baits
 BOX = dict(rods=(495, 2165, 650, 2245), mult=(680, 1910, 800, 2020), luck=(50, 1880, 175, 2000),
            button=(420, 1940, 660, 2170), sky=(0, 300, 1080, 700),
@@ -321,7 +321,10 @@ class Fisher:
                 unknown = 0
             else:
                 lines = [l[0].lower() for l in ocr.read(img, fast=True)]
-                if any('push' in l or 'mall' in l for l in lines):  # the Pinball screen
+                if any('horde invasion' in l for l in lines):      # event page shown at login: its X is at the bottom
+                    self.say('closing the Horde Invasion page')
+                    self.tap('event_close'); time.sleep(3)
+                elif any('push' in l or 'mall' in l for l in lines):  # the Pinball screen
                     known, unknown = True, 0
                     spot = fishing_tile(img)
                     if spot is None:
