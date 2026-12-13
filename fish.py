@@ -321,13 +321,20 @@ class Fisher:
                     return None
                 if 'purchase' in text or 'only buy' in text:
                     self.tap('offer_close')                     # shop offer: its X is top right; never buy
+                elif (ok := [l for l in ocr.read(img) if l[0].strip(' !.').lower() in ('confirm', 'ok')]):
+                    _, x0, y0, x1, y1 = ok[0]                   # a notice (event results, items returned)
+                    self.say(f'pressing "{ok[0][0]}" on a notice')
+                    self.ph.tap_at((x0 + x1) / 2, (y0 + y1) / 2, 4); time.sleep(2)
                 else:
                     self.dismiss()
                 unknown = 0
             else:
                 lines = [l[0].lower() for l in ocr.read(img, fast=True)]
-                if any('horde' in l for l in lines):               # Horde Invasion page shown at login: its X is at the bottom
-                    self.say('closing the Horde Invasion page')
+                if any('battle' in l and 'repor' in l or 'contin' in l or 'contlnue' in l for l in lines):  # Battle Report: tap to continue
+                    self.say('closing a report ("Tap to continue")')
+                    self.tap('event_close'); time.sleep(3)
+                elif any('horde' in l or 'maze' in l for l in lines):  # event pages shown at login: X at the bottom
+                    self.say('closing an event page')
                     self.tap('event_close'); time.sleep(3)
                 elif any('push' in l or 'mall' in l for l in lines):  # the Pinball screen
                     known, unknown = True, 0
