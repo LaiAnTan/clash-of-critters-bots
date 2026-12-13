@@ -333,7 +333,7 @@ class Fisher:
                 if any('battle' in l and 'repor' in l or 'contin' in l or 'contlnue' in l for l in lines):  # Battle Report: tap to continue
                     self.say('closing a report ("Tap to continue")')
                     self.tap('event_close'); time.sleep(3)
-                elif any('horde' in l or 'maze' in l for l in lines):  # event pages shown at login: X at the bottom
+                elif any('nvasion' in l for l in lines) or (any('maze' in l for l in lines) and any('ranking' in l for l in lines)):  # Horde Invasion / Sandy Maze pages (not the town's 'Horde Incoming' banner): X at the bottom
                     self.say('closing an event page')
                     self.tap('event_close'); time.sleep(3)
                 elif any('push' in l or 'mall' in l for l in lines):  # the Pinball screen
