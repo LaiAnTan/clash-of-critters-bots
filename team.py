@@ -492,7 +492,7 @@ if __name__ == '__main__':
             sys.exit('team.json already exists; delete it first to make a new key')
         init_team([Member(*x.split('=', 1)) for x in a[1:]])
         print('Wrote team.json. Send it privately to each teammate (it holds the team key).')
-        print('Each teammate then runs: ./critters team me <their name>')
+        print("Each teammate's bot works out who it is from the Mac's name; if it can't: ./critters team me <name>")
     elif a == ['test']:
         os.execv(sys.executable, [sys.executable, os.path.join(HERE, 'team_test.py')])
     elif len(a) == 2 and a[0] == 'me':
