@@ -454,10 +454,14 @@ class Fisher:
             return False
         if self.points is not None and self.points < need and self.points_age < POINTS_RECHECK:
             return False
-        self.tap('rewards'); time.sleep(2)
-        img = self.shot()
-        tops = [l for l in ocr.read(img) if l[2] < 130 and 350 < (l[1] + l[3]) / 2 < 800]
-        nums = [int(m.group().replace(',', '')) for l in tops if (m := re.search(r'\d{1,3}(?:,\d{3})+', l[0]))]
+        self.tap('rewards')
+        for _ in range(5):                               # the panel fades in from black
+            time.sleep(1.5)
+            img = self.shot()
+            tops = [l for l in ocr.read(img) if l[2] < 130 and 350 < (l[1] + l[3]) / 2 < 800]
+            nums = [int(m.group().replace(',', '')) for l in tops if (m := re.search(r'\d{1,3}(?:,\d{3})+', l[0]))]
+            if nums:
+                break
         self.close_panel()
         self.points_age = 0
         if not nums:
