@@ -323,7 +323,7 @@ class Fisher:
                 unknown = 0
             else:
                 lines = [l[0].lower() for l in ocr.read(img, fast=True)]
-                if any('horde invasion' in l for l in lines):      # event page shown at login: its X is at the bottom
+                if any('horde' in l for l in lines):               # Horde Invasion page shown at login: its X is at the bottom
                     self.say('closing the Horde Invasion page')
                     self.tap('event_close'); time.sleep(3)
                 elif any('push' in l or 'mall' in l for l in lines):  # the Pinball screen
