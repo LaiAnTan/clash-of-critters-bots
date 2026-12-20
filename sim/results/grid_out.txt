@@ -1,0 +1,36 @@
+
+L3 +8: mean team-score gain over 1000 torches (2000 runs; se ~35)
+min gain       70%      80%      90%      95%    never
+       1      2126     2124     2138     2138     2146
+     250      2107     2111     2106     2106     2122
+     500      2078     2083     2086     2086     2086
+    1000      2055     2056     2059     2059     2063
+    2000      2039     2039     2039     2039     2039
+best: need never once a record is worth >= 1  (2146); current 90%/500: 2086
+
+L4 +8: mean team-score gain over 1000 torches (2000 runs; se ~35)
+min gain       70%      80%      90%      95%    never
+       1      2250     2266     2277     2277     2266
+     250      2249     2252     2277     2277     2272
+     500      2232     2244     2254     2254     2248
+    1000      2203     2212     2214     2214     2210
+    2000      2181     2181     2181     2181     2181
+best: need 90% once a record is worth >= 250  (2277); current 90%/500: 2254
+
+L5 +8: mean team-score gain over 1000 torches (2000 runs; se ~35)
+min gain       70%      80%      90%      95%    never
+       1      2405     2400     2402     2402     2406
+     250      2378     2380     2389     2389     2379
+     500      2366     2363     2373     2373     2356
+    1000      2326     2324     2329     2329     2334
+    2000      2297     2297     2297     2297     2297
+best: need never once a record is worth >= 1  (2406); current 90%/500: 2373
+
+L4 no friends: mean team-score gain over 1000 torches (2000 runs; se ~35)
+min gain       70%      80%      90%      95%    never
+       1      2152     2170     2187     2183     2183
+     250      2142     2155     2166     2165     2165
+     500      2128     2140     2146     2146     2146
+    1000      2109     2104     2109     2116     2116
+    2000      2079     2079     2079     2079     2079
+best: need 90% once a record is worth >= 1  (2187); current 90%/500: 2146

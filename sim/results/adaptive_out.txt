@@ -1,0 +1,30 @@
+
+codex 10% lower: starts at 54,359, headroom 11,477  (torch L4, friends +8, 1000 torches, 2000 runs)
+  no protect rule               5381 ±  24
+  cut-off 90% / +500 (now)      5561 ±  24
+  scaled k=0.002                5590 ±  25
+  scaled k=0.005                5584 ±  24
+  scaled k=0.01                 5545 ±  25
+  scaled k=0.02                 5482 ±  25
+  scaled k=0.05                 5388 ±  24
+  scaled k=0.1                  5381 ±  24
+
+codex now: starts at 60,400, headroom 5,436  (torch L4, friends +8, 1000 torches, 2000 runs)
+  no protect rule               2181 ±  15
+  cut-off 90% / +500 (now)      2254 ±  16
+  scaled k=0.002                2283 ±  16
+  scaled k=0.005                2284 ±  16
+  scaled k=0.01                 2263 ±  16
+  scaled k=0.02                 2253 ±  16
+  scaled k=0.05                 2199 ±  16
+  scaled k=0.1                  2182 ±  15
+
+codex halfway to the ceiling: starts at 63,118, headroom 2,718  (torch L4, friends +8, 1000 torches, 2000 runs)
+  no protect rule                689 ±   8
+  cut-off 90% / +500 (now)       711 ±   8
+  scaled k=0.002                 733 ±   8
+  scaled k=0.005                 733 ±   8
+  scaled k=0.01                  729 ±   8
+  scaled k=0.02                  717 ±   8
+  scaled k=0.05                  697 ±   8
+  scaled k=0.1                   691 ±   8

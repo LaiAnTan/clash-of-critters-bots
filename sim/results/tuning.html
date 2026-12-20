@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Artifact bot tuning</title>
+<meta name="claude:search" content="Results of a simulated parameter sweep for an Artifact Adventure game bot: heatmaps of a two-setting grid search and line charts of single-setting sweeps, each showing the change in team score against the current settings. Black and white page with a mint headline band, blue and red heatmap cells, and coloured lines.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#111);--ink:light-dark(#141414,#efefef);--ink2:light-dark(#5e5e5e,#9c9c9c);--rule:light-dark(#e4e4e4,#2c2c2c);--mint:light-dark(#b8f5d0,#b8f5d0);--mintink:#0d3b22;
+--s1:light-dark(#257de0,#338ced);--s2:light-dark(#f47230,#e76624);--s3:light-dark(#00b894,#00a888);--s4:light-dark(#f2a600,#d28e05);--s5:light-dark(#ee7fac,#e24d8b);
+--pos:light-dark(#1b64be,#519ced);--neg:light-dark(#c8302f,#eb6263);--mid:light-dark(#efefef,#2a2a2a);--tip:light-dark(#141414,#efefef);--tipink:light-dark(#fff,#141414)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.big{font-family:"Space Grotesk",Inter,sans-serif}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+header{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}
+.lead{background:var(--mint);color:var(--mintink);padding:40px 32px}
+.lead h1{font-size:clamp(30px,4.4vw,48px);line-height:1.05;margin:0 0 16px;font-weight:700}
+.lead p{margin:0;max-width:52ch}
+.figs{padding:32px;display:grid;gap:22px;align-content:center;border-bottom:1px solid var(--rule)}
+.fig .big{font-size:40px;font-weight:700;line-height:1}
+.fig span{display:block;color:var(--ink2);font-size:14px;margin-top:4px}
+@media(max-width:760px){header{grid-template-columns:minmax(0,1fr)}.lead,.figs{padding:28px 20px}}
+section{padding:40px 0;border-bottom:1px solid var(--rule)}
+h2{font-size:28px;line-height:1.1;margin:0 0 8px}
+.sub{color:var(--ink2);margin:0 0 20px;max-width:75ch}
+.grid4{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:28px}
+.hm h3{font:600 15px Inter,sans-serif;margin:0 0 2px}.hm .ax{font-size:12px;color:var(--ink2);margin:0 0 6px}
+.hm table{border-collapse:separate;border-spacing:2px;width:100%;font-size:13px}
+.hm th{font-weight:400;color:var(--ink2);padding:2px 4px;text-align:center}
+.hm th.r{text-align:right;white-space:nowrap}
+.hm td{text-align:center;padding:9px 2px;border-radius:4px;font-variant-numeric:tabular-nums;cursor:default}
+.hm td.now{outline:2px solid var(--ink);outline-offset:-2px}
+.hm td.best{font-weight:700}
+.key{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink2);margin:0 0 18px;flex-wrap:wrap}
+.key i{display:inline-block;width:150px;height:12px;border-radius:3px;background:linear-gradient(90deg,var(--neg),var(--mid),var(--pos))}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:32px}
+.chart h3{font:600 16px Inter,sans-serif;margin:0 0 2px}
+.chart p{margin:0 0 8px;color:var(--ink2);font-size:14px}
+.chart svg{width:100%;height:260px;display:block;overflow:visible}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--ink2);margin-top:6px}
+.legend b{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
+.tip{position:fixed;pointer-events:none;background:var(--tip);color:var(--tipink);font-size:13px;padding:6px 9px;border-radius:6px;opacity:0;transition:opacity .1s;max-width:240px;z-index:9}
+details{margin-top:8px}summary{cursor:pointer;font-weight:600}
+ul{padding-left:20px}li{margin:4px 0}
+footer{padding:28px 0 48px;color:var(--ink2);font-size:14px}
+</style>
+</head>
+<body>
+<header>
+  <div class="lead">
+    <h1>Bring every new record home. The 50% fight bar stays.</h1>
+    <p>Carrying a new team record, the bot should only fight Zobos it's almost sure to beat, however small the record. Today's rule ignores records under +500. With nothing to protect, any bar from 40% to 55% scores about the same.</p>
+  </div>
+  <div class="figs">
+    <div class="fig"><div class="big">+1.4%</div><span>team score from protecting every record (risk rule, C = 10), vs today's 90% / +500 rule. Torch L4, friends online.</span></div>
+    <div class="fig"><div class="big">+4.8%</div><span>the same rule vs having no protect rule at all</span></div>
+    <div class="fig"><div class="big">60,400 / 65,836</div><span>codex now / its ceiling. 5,436 points of room left.</span></div>
+  </div>
+</header>
+
+<main class="wrap">
+<section>
+  <h2>Grid search: protect bar × size of record that counts</h2>
+  <p class="sub">Each cell is the change in team score after 1,000 torches, compared with today's setting (outlined box). Rows are the smallest record gain that triggers protection; columns are the win chance the bot then needs to fight. 2,000 runs per cell; a cell's standard error is about ±0.7%. The top row (protect any record) is best or tied in every scenario.</p>
+  <div class="key"><span>worse than today</span><i></i><span>better than today</span></div>
+  <div class="grid4" id="hms"></div>
+</section>
+
+<section>
+  <h2>Single settings</h2>
+  <p class="sub">Each line is the change in team score against the reference named under the chart, over 1,000 torches. Hover a point for the exact value.</p>
+  <div class="charts" id="charts"></div>
+</section>
+
+<section>
+  <h2>How it was run</h2>
+  <ul>
+    <li>Model: the handoff's <code>sim.py</code>, using the published rules (room rarity by draw stage, grade odds, Zobo timing and win chances, buffs, chests), unchanged.</li>
+    <li>Artifact values are kept inside each artifact's real range from the guide, so the best possible codex is exactly 65,836. The handoff's grade model sets where in the range a find lands.</li>
+    <li>The codex starts at the team's bests from the bot's log (60,400). Heart Pendant read as 12,727 is taken as 2,727 (the icon read as a leading 1).</li>
+    <li>Assumed, not published: which Zobos appear at which stage (fitted by the handoff), and 1–2 artifacts lost on defeat before stage 10, 2–3 after.</li>
+    <li>Risk rule: fight only if win ≥ 50% and <i>win × C ≥ lose × expected record loss</i>, where expected record loss is each new record's gain × the chance that item is among those lost. Scaled rule: C = k × codex room left.</li>
+  </ul>
+</section>
+</main>
+<footer class="wrap">Simulated results, not game data. 1,000 torches at x1 per run.</footer>
+<div class="tip" id="tip"></div>
+
+<script>
+{
+const P = ['70%', '80%', '90%', '95%', 'never'], G = ['any', '+250', '+500', '+1000', '+2000'];
+const GRID = {
+  'Torch L3, friends online': [[2126,2124,2138,2138,2146],[2107,2111,2106,2106,2122],[2078,2083,2086,2086,2086],[2055,2056,2059,2059,2063],[2039,2039,2039,2039,2039]],
+  'Torch L4, friends online': [[2250,2266,2277,2277,2266],[2249,2252,2277,2277,2272],[2232,2244,2254,2254,2248],[2203,2212,2214,2214,2210],[2181,2181,2181,2181,2181]],
+  'Torch L5, friends online': [[2405,2400,2402,2402,2406],[2378,2380,2389,2389,2379],[2366,2363,2373,2373,2356],[2326,2324,2329,2329,2334],[2297,2297,2297,2297,2297]],
+  'Torch L4, no friends': [[2152,2170,2187,2183,2183],[2142,2155,2166,2165,2165],[2128,2140,2146,2146,2146],[2109,2104,2109,2116,2116],[2079,2079,2079,2079,2079]]};
+const MAX = 6;   // % at full colour
+const tip = document.getElementById('tip');
+const show = (e, html) => { tip.innerHTML = html; tip.style.opacity = 1; tip.style.left = Math.min(e.clientX + 12, innerWidth - 250) + 'px'; tip.style.top = (e.clientY + 12) + 'px'; };
+const hide = () => tip.style.opacity = 0;
+const pct = x => (x > 0 ? '+' : '') + x.toFixed(1) + '%';
+
+document.getElementById('hms').innerHTML = Object.entries(GRID).map(([name, m]) => {
+  const now = m[2][2], flat = m.flat(), best = Math.max(...flat);
+  const rows = m.map((r, i) => `<tr><th class="r">${G[i]}</th>${r.map((v, j) => {
+    const d = (v / now - 1) * 100, a = Math.min(1, Math.abs(d) / MAX) * 85;
+    const bg = `color-mix(in oklab, var(${d >= 0 ? '--pos' : '--neg'}) ${a}%, var(--mid))`;
+    const fg = a > 50 ? '#fff' : 'var(--ink)';
+    const cls = [i === 2 && j === 2 ? 'now' : '', v === best ? 'best' : ''].join(' ');
+    return `<td class="${cls}" style="background:${bg};color:${fg}" data-t="${name}<br>record ≥ ${G[i]}, fight at ${P[j]}<br>${v.toLocaleString()} gain (${pct(d)} vs today)">${pct(d)}</td>`;
+  }).join('')}</tr>`).join('');
+  return `<div class="hm"><h3>${name}</h3><p class="ax">columns: fight only at this win chance or above</p><table><thead><tr><th class="r">record ≥</th>${P.map(p => `<th>${p}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}).join('');
+document.querySelectorAll('.hm td').forEach(td => { td.onmousemove = e => show(e, td.dataset.t); td.onmouseleave = hide; });
+
+const C = ['--s1', '--s2', '--s3', '--s4', '--s5'];
+const CHARTS = [
+  {title: 'Normal fight bar (no record in the backpack)', note: 'change vs the 50% bar now in use', ref: 3,
+   xs: ['always', '40%', '45%', '50%', '55%', '60%', '70%'],
+   series: {'L3, friends': [2122,2130,2104,2131,2099,2081,2051], 'L4, friends': [2244,2226,2238,2233,2244,2190,2178], 'L5, friends': [2371,2383,2389,2384,2375,2338,2303],
+            'L4, no friends': [2121,2158,2163,2150,2115,2080,2095], 'L4, tougher Zobos': [2114,2128,2128,2129,2088,2060,2033]}},
+  {title: 'Risk rule, fixed C', note: 'change vs no protect rule; smaller C = more careful', ref: null, base: 'none',
+   xs: ['10', '25', '50', '100', '200', '400', '800'],
+   series: {'L3, friends': [2143,2138,2108,2076,2052,2039,2039], 'L4, friends': [2286,2262,2265,2239,2206,2182,2181], 'L5, friends': [2388,2400,2388,2371,2326,2302,2297], 'L4, no friends': [2186,2179,2165,2159,2116,2084,2077]},
+   none: {'L3, friends': 2039, 'L4, friends': 2181, 'L5, friends': 2297, 'L4, no friends': 2077},
+   now: {'L3, friends': 2086, 'L4, friends': 2254, 'L5, friends': 2373, 'L4, no friends': 2146}},
+  {title: 'Risk rule scaled by codex room (k)', note: 'change vs no protect rule, by starting codex (torch L4, friends online)', ref: null, base: 'none',
+   xs: ['0.002', '0.005', '0.01', '0.02', '0.05', '0.1'],
+   series: {'codex 54.4k': [5590,5584,5545,5482,5388,5381], 'codex 60.4k (now)': [2283,2284,2263,2253,2199,2182], 'codex 63.1k': [733,733,729,717,697,691]},
+   none: {'codex 54.4k': 5381, 'codex 60.4k (now)': 2181, 'codex 63.1k': 689},
+   now: {'codex 54.4k': 5561, 'codex 60.4k (now)': 2254, 'codex 63.1k': 711}}];
+
+const host = document.getElementById('charts');
+host.innerHTML = CHARTS.map((c, i) => `<div class="chart"><h3>${c.title}</h3><p>${c.note}${c.now ? '. Dashed: today\'s 90% / +500 rule' : ''}</p><svg id="ch${i}" role="img" aria-label="${c.title}"></svg>
+  <div class="legend">${Object.keys(c.series).map((s, j) => `<span><b style="background:var(${C[j]})"></b>${s}</span>`).join('')}</div></div>`).join('');
+
+const draw = (c, i) => {
+  const svg = document.getElementById('ch' + i), W = svg.clientWidth, H = 260, m = {l: 46, r: 12, t: 10, b: 30};
+  const ser = Object.entries(c.series).map(([k, v]) => [k, v.map((x, j) => (x / (c.base ? c.none[k] : v[c.ref]) - 1) * 100)]);
+  const nows = c.now ? Object.keys(c.series).map(k => (c.now[k] / c.none[k] - 1) * 100) : [];
+  const all = ser.flatMap(s => s[1]).concat(nows, [0]);
+  let lo = Math.floor(Math.min(...all)), hi = Math.ceil(Math.max(...all)); if (hi - lo < 4) hi = lo + 4;
+  const X = j => m.l + j * (W - m.l - m.r) / (c.xs.length - 1), Y = v => m.t + (hi - v) * (H - m.t - m.b) / (hi - lo);
+  const step = hi - lo > 8 ? 2 : 1; let g = '';
+  for (let v = lo; v <= hi; v += step) g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--rule)" ${v === 0 ? 'stroke-width="1.5" stroke="var(--ink2)"' : ''}/><text x="${m.l - 8}" y="${Y(v) + 4}" text-anchor="end" font-size="12" fill="var(--ink2)">${v > 0 ? '+' : ''}${v}%</text>`;
+  g += c.xs.map((x, j) => `<text x="${X(j)}" y="${H - 8}" text-anchor="middle" font-size="12" fill="var(--ink2)">${x}</text>`).join('');
+  g += nows.map((v, j) => `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(${C[j]})" stroke-dasharray="4 4" stroke-width="1.5" opacity=".8"/>`).join('');
+  g += ser.map(([k, v], j) => `<polyline fill="none" stroke="var(${C[j]})" stroke-width="2" stroke-linejoin="round" points="${v.map((y, n) => X(n) + ',' + Y(y)).join(' ')}"/>` +
+       v.map((y, n) => `<circle cx="${X(n)}" cy="${Y(y)}" r="4" fill="var(${C[j]})" stroke="var(--bg)" stroke-width="2"/><circle cx="${X(n)}" cy="${Y(y)}" r="11" fill="transparent" data-t="${k}<br>${c.xs[n]}: ${c.series[k][n].toLocaleString()} gain (${pct(y)})"/>`).join('')).join('');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.innerHTML = g;
+  svg.querySelectorAll('[data-t]').forEach(p => { p.onmousemove = e => show(e, p.dataset.t); p.onmouseleave = hide; });
+};
+const redraw = () => CHARTS.forEach(draw);
+const ro = new ResizeObserver(redraw); ro.observe(host);
+}
+</script>
+</body>
+</html>

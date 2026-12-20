@@ -1,0 +1,44 @@
+
+L3 +8: mean team-score gain over 1000 torches (2000 runs, same random seed per rule)
+  no protect rule (50% always)      2039 ±  15
+  cut-off 90% / +500 (now)          2086 ±  15
+  risk-weighted C=10                2143 ±  15
+  risk-weighted C=25                2138 ±  15
+  risk-weighted C=50                2108 ±  16
+  risk-weighted C=100               2076 ±  15
+  risk-weighted C=200               2052 ±  15
+  risk-weighted C=400               2039 ±  15
+  risk-weighted C=800               2039 ±  15
+
+L4 +8: mean team-score gain over 1000 torches (2000 runs, same random seed per rule)
+  no protect rule (50% always)      2181 ±  15
+  cut-off 90% / +500 (now)          2254 ±  16
+  risk-weighted C=10                2286 ±  16
+  risk-weighted C=25                2262 ±  16
+  risk-weighted C=50                2265 ±  16
+  risk-weighted C=100               2239 ±  15
+  risk-weighted C=200               2206 ±  16
+  risk-weighted C=400               2182 ±  15
+  risk-weighted C=800               2181 ±  15
+
+L5 +8: mean team-score gain over 1000 torches (2000 runs, same random seed per rule)
+  no protect rule (50% always)      2297 ±  16
+  cut-off 90% / +500 (now)          2373 ±  16
+  risk-weighted C=10                2388 ±  16
+  risk-weighted C=25                2400 ±  16
+  risk-weighted C=50                2388 ±  16
+  risk-weighted C=100               2371 ±  16
+  risk-weighted C=200               2326 ±  16
+  risk-weighted C=400               2302 ±  16
+  risk-weighted C=800               2297 ±  16
+
+L4 no friends: mean team-score gain over 1000 torches (2000 runs, same random seed per rule)
+  no protect rule (50% always)      2077 ±  16
+  cut-off 90% / +500 (now)          2146 ±  16
+  risk-weighted C=10                2186 ±  16
+  risk-weighted C=25                2179 ±  16
+  risk-weighted C=50                2165 ±  16
+  risk-weighted C=100               2159 ±  16
+  risk-weighted C=200               2116 ±  16
+  risk-weighted C=400               2084 ±  16
+  risk-weighted C=800               2077 ±  16

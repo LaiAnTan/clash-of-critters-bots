@@ -197,6 +197,7 @@ It logs every decision to `artifact_log.csv`.
 | `member.py` | The terminal app for teammates who fish by hand |
 | `team_test.py` | Pretend teammates on one Mac that check the team rules (`./critters team test`) |
 | `ocr.py` | Text recognition: returns `(text, x0, y0, x1, y1)` boxes. Apple Vision by default, tesseract as a fallback |
+| `sim/` | Artifact Adventure simulations behind the fight rules: the model, the sweeps and their results ([write-up](docs/artifact-simulation.md)) |
 | `ref/` | Pictures of the fishing multiplier coin (x1 … x200), used to tell which multiplier is set |
 | `shots/` | A few reference screenshots. Runtime screenshots land here too but aren't committed |
 
