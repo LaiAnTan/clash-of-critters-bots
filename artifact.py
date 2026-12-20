@@ -28,6 +28,7 @@ STOP_TORCHES = 1      # stop when torches fall below this
 PACE = (1.2, 2.2)     # seconds between actions (raise to slow it down further)
 CODEX_REFRESH_RUNS = 10   # re-read Collections every N adventures (teammates add records)
 TORCH_AT = {1: 900_000, 2: 1_900_000, 3: 5_000_000, 4: 14_000_000}   # silver for the next torch level, by current level (rewards-track tiers with a torch)
+SILVER_JUMP_MAX = 100_000  # a bigger rise in one read is a misread (one adventure earns up to ~20K)
 TORCH_RETRY_RUNS = 5      # adventures to wait before looking again when the torch tier had no Claim button
 
 # tap points on a 1080x2412 screen; scaled to the real screen size
@@ -185,9 +186,15 @@ def read_torches(img):
 def read_points(lines):
     """personal points from the start screen's rewards bar, e.g. '43.2K/100K' -> 43200"""
     for t, *_ in lines:
-        m = re.search(r'(\d+(?:\.\d+)?)\s*([KM])\s*[/I|]\s*[\dIO]', t.replace(',', '.').upper())
+        t = t.replace(',', '.').upper().replace('К', 'K').replace('М', 'M')   # OCR sometimes gives Cyrillic K/M
+        m = re.search(r'(\d+(?:\.\d+)?)\s*([KM])\s*[/I|]\s*([\dIO]+(?:\.\d+)?)\s*([KM])', t)
         if m:
-            return round(float(m.group(1)) * (1_000 if m.group(2) == 'K' else 1_000_000))
+            unit = lambda u: 1_000 if u == 'K' else 1_000_000
+            goal = round(float(m.group(3).replace('I', '1').replace('O', '0')) * unit(m.group(4)))
+            num = m.group(1)
+            for n in (num, num[1:] if num.startswith('1') else ''):   # the silver icon can read as a leading '1'
+                if n and n[0] != '.' and round(float(n) * unit(m.group(2))) <= goal:
+                    return round(float(n) * unit(m.group(2)))
     return None
 
 
@@ -285,6 +292,7 @@ class Bot:
         self.points = None
         self.torch_level = None   # set from the first silver read: earlier torch tiers are taken as claimed
         self.torch_retry_at = 0
+        self.points_seen = None
         self.unknown = 0
         self.recoveries = 0
         self.log = open(os.path.join(HERE, 'artifact_log.csv'), 'a', newline='')
@@ -487,8 +495,10 @@ class Bot:
 
         if scr == 'start':
             t = read_torches(img); self.torches = t
-            pts = read_points(lines)
-            if pts is not None and (self.points is None or pts >= self.points):
+            pts = read_points(crop_ocr(img, (790, 400, 1080, 455)))   # silver bar under Obtain
+            seen, self.points_seen = self.points_seen, pts
+            if pts is not None and (self.points is None or 0 <= pts - self.points <= SILVER_JUMP_MAX
+                                    or pts == seen):   # the same odd reading twice in a row is believed
                 self.points = pts
                 if self.torch_level is None:
                     self.torch_level = 1 + sum(pts >= v for v in TORCH_AT.values())
