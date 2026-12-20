@@ -23,7 +23,7 @@ from phone import Phone
 # ----------------------------------------------------------------- settings
 FIGHT_BAR = 50        # fight at this shown win chance or above (use 60 once torch level is 4+)
 PROTECT_BAR = 90      # bar while carrying a valuable new record
-MIN_GAIN = 500        # a record counts as "valuable" if it beats the codex by this much
+MIN_GAIN = 1          # protect any new team record: near the codex ceiling even small gains are worth keeping (sim: +1-2.5% team score vs 500)
 STOP_TORCHES = 1      # stop when torches fall below this
 PACE = (1.2, 2.2)     # seconds between actions (raise to slow it down further)
 CODEX_REFRESH_RUNS = 10   # re-read Collections every N adventures (teammates add records)
