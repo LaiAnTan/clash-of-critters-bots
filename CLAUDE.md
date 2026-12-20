@@ -28,7 +28,7 @@ Or no phone: the dedicated `CoC_Bot` emulator (found by AVD name on any port; th
 
 ## How the bot reads screens
 - Classify by text: `in the way`/`win chance` → zobo; `ended`+`earnings` → ended; `tap anywhere` → popup; `records your team`/`total value` → collections; `adventure stage` → advance; `collections`+`start` → start. Zobo also detected by pixels (blue Fight button at (790,1960), white caption at (140,2050)).
-- Tap points (1080×2412, scaled to real size): start (580,2130), collections (110,2130), advance (540,2060), retreat (270,1960), fight (790,1960), accept (540,2262), continue (540,1700), close (540,2340). "Claim now" is tapped wherever it is found.
+- Tap points (1080×2412, scaled to real size): start (580,2130), collections (110,2130), advance (540,2060), retreat (270,1960), fight (790,1960), accept (540,2262), continue (540,1700), close (540,2340). "Claim now" (buff rooms inside an adventure) is tapped wherever it is found. On the rewards track only torch tiers are claimed.
 - Must read before continuing: artifact popups are read until the same name+value is seen twice; unreadable popups or win chances stop the bot with a saved screenshot.
 - Persistent bottom status line: team score start → now, split into "from this bot" vs "from teammates".
 

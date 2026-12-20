@@ -13,7 +13,7 @@ Usage:
   ./critters artifact                  play until torches run out (Ctrl+C to stop)
   ./critters artifact --max-runs 20    stop after 20 adventures
 """
-import argparse, csv, difflib, os, random, re, sys, time
+import argparse, csv, difflib, os, random, re, sys, threading, time
 from datetime import datetime
 import numpy as np
 from PIL import Image, ImageOps
@@ -29,6 +29,7 @@ PACE = (1.2, 2.2)     # seconds between actions (raise to slow it down further)
 CODEX_REFRESH_RUNS = 10   # re-read Collections every N adventures (teammates add records)
 TORCH_AT = {1: 900_000, 2: 1_900_000, 3: 5_000_000, 4: 14_000_000}   # silver for the next torch level, by current level (rewards-track tiers with a torch)
 SILVER_JUMP_MAX = 100_000  # a bigger rise in one read is a misread (one adventure earns up to ~20K)
+HANG_SECONDS = 180        # no step finished for this long (Apple Vision text recognition can hang) -> restart the bot
 TORCH_RETRY_RUNS = 5      # adventures to wait before looking again when the torch tier had no Claim button
 
 # tap points on a 1080x2412 screen; scaled to the real screen size
@@ -45,7 +46,7 @@ NAMES = {  # codex names by rarity, as seen in Collections
              'Papyrus Tapestry', 'Spectral Fesikh'],
 }
 ALL_NAMES = [n for v in NAMES.values() for n in v]
-DISMISS = ('confirm', 'claim', 'collect', 'got it', 'okay', 'ok', 'close', 'continue', 'open another', 'open all', 'skip')  # buttons on reward screens
+DISMISS = ('confirm', 'got it', 'okay', 'ok', 'close', 'continue', 'open another', 'open all', 'skip')  # buttons on reward screens (never Claim/Collect: rewards are left for the player)
 UNKNOWN_LIMIT = 8       # unrecognised screens in a row before trying to recover
 MAX_RECOVERIES = 6      # recoveries in a row (back / relaunch) before giving up
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -462,15 +463,20 @@ class Bot:
     def step(self):
         img, lines, scr = self.look()
         for t, x0, y0, x1, y1 in lines:
-            if 'claim now' in t.lower().replace('  ', ' '):
-                self.say('"Claim now" on screen -> tapping it')
+            if 'claim now' in t.lower().replace('  ', ' '):    # buff rooms inside an adventure (e.g. Golden Touch)
+                self.say('"Claim now" (buff room) -> tapping it')
                 self.ph.tap_at((x0 + x1) / 2, (y0 + y1) / 2)
                 time.sleep(1.5)
                 return True
+        if any('tatari party' in t.lower() or t.strip().lower() == 'mall' for t, *_ in lines):
+            self.say('on the Pinball screen -> opening Artifact Adventure')
+            self.ph.tap_at(980, 800, 5); time.sleep(4)
+            return True
         if scr == 'unknown':
             for t, x0, y0, x1, y1 in lines:
                 if norm(t).lower().strip(' !.') in DISMISS:
-                    self.say(f'"{norm(t)}" on an unrecognised screen -> tapping it')
+                    img.save(os.path.join(HERE, 'shots', f'dismiss_{int(time.time())}.png'))
+                    self.say(f'"{norm(t)}" on an unrecognised screen -> tapping it (screenshot saved)')
                     self.ph.tap_at((x0 + x1) / 2, (y0 + y1) / 2)
                     time.sleep(1.5)
                     return True
@@ -606,9 +612,20 @@ if __name__ == '__main__':
         sys.exit()
     bot = Bot(ph, a)
     print('Make sure the event screen is open and the multiplier is set to 1x. Ctrl+C to stop.')
+    last_step = [time.time()]
+
+    def watchdog():
+        while True:
+            time.sleep(15)
+            if time.time() - last_step[0] > HANG_SECONDS:
+                bot.say(f'no progress for {HANG_SECONDS}s (text recognition hung) -> restarting the bot')
+                bot.log.flush()
+                os.execv(sys.executable, [sys.executable] + sys.argv)
+    threading.Thread(target=watchdog, daemon=True).start()
     try:
         stop = os.path.join(HERE, 'STOP')     # ./critters stop
         while bot.step():
+            last_step[0] = time.time()
             if os.path.exists(stop):
                 os.remove(stop); bot.say('Stopped by ./critters stop.'); break
     except KeyboardInterrupt:
