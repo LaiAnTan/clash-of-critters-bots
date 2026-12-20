@@ -179,7 +179,7 @@ Open the Artifact Adventure start screen, then:
 ```
 
 **The strategy:**
-- At a Zobo, fight if the shown win chance is at least `FIGHT_BAR` (50%), otherwise retreat. Retreating keeps everything and refunds the room.
+- At a Zobo with no new record in the pack, always fight (`FIGHT_BAR` = 0): a loss costs the team score nothing, a win reaches rarer rooms. Retreating keeps everything and refunds the room.
 - If the backpack holds any new team record (`MIN_GAIN` = 1 point over the codex), only fight at `PROTECT_BAR` (90%) or higher. Near the codex ceiling even a small record is worth keeping: in a simulation from a 60,400 codex this scored 1–2.5% more team score than protecting only records worth 500 or more.
 - The codex (team records) is read from Collections at the start and every 10 adventures.
 

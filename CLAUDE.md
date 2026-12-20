@@ -21,7 +21,7 @@ Or no phone: the dedicated `CoC_Bot` emulator (found by AVD name on any port; th
 - Buffs: Rule of Threes (next find ×3), Golden Touch (next find is S), Divine Protection (no Zobo for 3 advances).
 
 ## Strategy in artifact.py (from a Monte Carlo study)
-- `FIGHT_BAR = 50` (raise to 60 at torch level 4+). Shown chance already includes the friend bonus; the bot adds base + bonus when shown as "55% +8%".
+- `FIGHT_BAR = 0`: always fight when no record is in the pack (2026-12-20 sim from the real codex: +0.1-0.4% vs 50). Shown chance already includes the friend bonus; the bot adds base + bonus when shown as "55% +8%".
 - If the backpack holds any new team record (`MIN_GAIN` = 1) over the codex, only fight at ≥ `PROTECT_BAR` (90), else retreat. Was 500; a 2026-12-20 sweep from a 60,400 codex (ceiling 65,836 = sum of max values) gave +1–2.5% team score for 1.
 - Backpack is tracked from artifact popups (name + value); codex read from Collections at start and every `CODEX_REFRESH_RUNS` (10) adventures (scrolls; needs all 20 types).
 - Team at time of handoff: score 53,990, rank 16; rank 1 at 59,906. Gap is in reds: Tutankhamun Mask 7,727 (best seen 9,933), Gold Scarab 7,596 (9,781), Sacred Scepter 6,757 (9,028), plus Obsidian Cat Statue 3,995 (4,958).

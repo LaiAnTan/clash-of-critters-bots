@@ -3,7 +3,7 @@
 
 Strategy (from the simulation write-up):
   * play at x1 (set it in game before starting)
-  * at a Zobo: fight if the shown win chance >= FIGHT_BAR (friend bonus is already in it)
+  * at a Zobo: fight if the shown win chance >= FIGHT_BAR (0 = always, when no record is in the pack)
   * if the backpack holds a new team record worth >= MIN_GAIN over the codex,
     only fight at >= PROTECT_BAR, else retreat (keeps everything, refunds the room)
 
@@ -21,7 +21,7 @@ import ocr
 from phone import Phone
 
 # ----------------------------------------------------------------- settings
-FIGHT_BAR = 50        # fight at this shown win chance or above (use 60 once torch level is 4+)
+FIGHT_BAR = 0         # no record in the pack: always fight (a loss costs the team score nothing; a win reaches rarer rooms)
 PROTECT_BAR = 90      # bar while carrying a valuable new record
 MIN_GAIN = 1          # protect any new team record: near the codex ceiling even small gains are worth keeping (sim: +1-2.5% team score vs 500)
 STOP_TORCHES = 1      # stop when torches fall below this
@@ -46,6 +46,19 @@ NAMES = {  # codex names by rarity, as seen in Collections
              'Papyrus Tapestry', 'Spectral Fesikh'],
 }
 ALL_NAMES = [n for v in NAMES.values() for n in v]
+VALUES = {  # value range of each artifact (Tatari Companion guide); reads far outside it are misreads
+    'Tutankhamun Mask': (5555, 10000), 'Sacred Scepter': (6000, 9100), 'Gold Scarab': (5000, 9961),
+    'Obsidian Cat Statue': (2000, 5000), 'Heart Pendant': (2600, 4200), 'Serpent Bracelet': (2300, 4100),
+    'Eye of Horus': (2000, 4100), 'Lavish Robes': (1200, 2500), 'Mummeow': (1200, 2600), 'Marked Tablet': (1500, 2200),
+    'Canopic Jar': (1000, 2800), 'Royal Perfume': (900, 2100), 'Majestic Bird': (1500, 2400), 'Choco Coins': (300, 667),
+    'Mystic Herbs': (300, 750), 'Spectral Fesikh': (150, 610), 'Papyrus Tapestry': (400, 620),
+    'Djedya See Me': (200, 700), 'Clay Bowl': (260, 650), 'Feline Hourglass': (300, 778)}
+VALUE_SLACK = (0.7, 1.3)  # allowed below the low / above the high end (buffs like Golden Touch can push a value up)
+
+
+def plausible(name, v):
+    lo, hi = VALUES.get(name, (0, 10**9))
+    return lo * VALUE_SLACK[0] <= v <= hi * VALUE_SLACK[1]
 DISMISS = ('confirm', 'got it', 'okay', 'ok', 'close', 'continue', 'open another', 'open all', 'skip')  # buttons on reward screens (never Claim/Collect: rewards are left for the player)
 UNKNOWN_LIMIT = 8       # unrecognised screens in a row before trying to recover
 MAX_RECOVERIES = 6      # recoveries in a row (back / relaunch) before giving up
@@ -294,6 +307,7 @@ class Bot:
         self.torch_level = None   # set from the first silver read: earlier torch tiers are taken as claimed
         self.torch_retry_at = 0
         self.points_seen = None
+        self.unread_find = False
         self.unknown = 0
         self.recoveries = 0
         self.log = open(os.path.join(HERE, 'artifact_log.csv'), 'a', newline='')
@@ -346,7 +360,8 @@ class Bot:
         self.ph.tap('close'); time.sleep(1.2)
         before = sum(self.codex.values())
         for k, v in merged.items():
-            self.codex[k] = max(self.codex.get(k, 0), v)
+            if plausible(k, v):
+                self.codex[k] = v           # Collections is the truth: also undoes an earlier misread find
         if self.codex_start is None:
             self.codex_start = sum(self.codex.values())
         else:
@@ -364,6 +379,9 @@ class Bot:
         prev = None
         for _ in range(8):
             got = read_popup(img, lines)
+            if got and not plausible(*got):
+                self.say(f'ignoring misread {got[0]} {got[1]} (outside its value range)')
+                got = None
             if got and got == prev:
                 return got, None, img
             if not got:
@@ -374,7 +392,7 @@ class Bot:
             prev = got
             time.sleep(0.6)
             img, lines, scr = self.look()
-            if scr != 'popup':
+            if scr != 'popup' and not any(match_name(t) for t, *_ in lines):   # caption can misread: stay while a name shows
                 break
         return (prev, None, img) if prev else (None, None, img)
 
@@ -388,8 +406,10 @@ class Bot:
                 return
 
     def record_gain(self):
-        if self.codex_start is None:     # restarted mid-adventure: codex not read yet, records unknown
-            return {}
+        if self.codex_start is None:     # restarted mid-adventure: backpack and records unknown -> play it safe
+            return {'unknown backpack (resumed run)': 1}
+        if self.unread_find:             # a find this adventure couldn't be read: it may be a record
+            return {'unread find': 1}
         best = {}
         for n, v in self.pack:
             if v > self.codex.get(n, 0) and v > best.get(n, 0):
@@ -409,7 +429,7 @@ class Bot:
         every other reward is left alone"""
         self.say(f'silver {self.points:,} reached the torch Lv{self.torch_level + 1} tier ({need:,}) -> opening the rewards track')
         self.ph.tap('track'); time.sleep(3)
-        claimed = centred = False
+        claimed = centred = got = False
         for _ in range(40):
             img = self.ph.shot(); lines = ocr.read(img)
             tiers = [(read_tier(t), y0) for t, x0, y0, x1, y1 in lines if read_tier(t)]
@@ -429,13 +449,20 @@ class Bot:
                 time.sleep(1.5); continue
             img.save(os.path.join(HERE, 'shots', f'torch_tier_{int(time.time())}.png'))
             btn = [l for l in lines if l[0].strip(' !.').lower().startswith('claim') and card - 20 < l[2] < card + 340]
+            sx, sy = img.width / REF_W, img.height / REF_H
+            if max(img.getpixel((int(1000 * sx), int((card + 150) * sy)))[:3]) < 120:
+                got = True      # greyed out with ticks: the game already gave this tier when it was reached
+                break
             if btn:
                 _, x0, y0, x1, y1 = btn[0]
                 self.ph.tap_at((x0 + x1) / 2, (y0 + y1) / 2, 6); time.sleep(2.5)
                 claimed = True
                 self.dismiss_reward()
             break
-        if claimed:
+        if got:
+            self.torch_level += 1
+            self.say(f'the {need:,} tier was already received (the game gives tiers automatically) -> torch Lv{self.torch_level}')
+        elif claimed:
             self.torch_level += 1
             self.say(f'claimed the torch tier ({need:,}) -> torch Lv{self.torch_level}')
             self.w.writerow([time.strftime('%F %T'), 'torch', self.torch_level, need, self.points]); self.log.flush()
@@ -517,7 +544,7 @@ class Bot:
                 self.say(f'Stopped after {self.runs} adventures'); return False
             if self.codex_at < 0 or self.runs - self.codex_at >= CODEX_REFRESH_RUNS:
                 self.read_codex(); self.codex_at = self.runs; return True
-            self.pack = []
+            self.pack = []; self.unread_find = False
             self.say(f'start adventure #{self.runs + 1} (torches {t})')
             self.ph.tap('start')
         elif scr == 'advance':
@@ -540,9 +567,9 @@ class Bot:
                 self.say(f'{kind} popup')
             else:
                 fn = os.path.join(HERE, 'shots', f'popup_unread_{int(time.time())}.png'); img.save(fn)
-                self.say(f'Stopped: could not read this popup after several tries (saved {os.path.basename(fn)}). '
-                         'Tap it away yourself and send me the screenshot.')
-                return False
+                self.say(f'could not read this popup (saved {os.path.basename(fn)}) -> skipping it; '
+                         'playing this adventure safe in case it was a record')
+                self.unread_find = True
             self.ph.tap('cont')
             time.sleep(0.8)
         elif scr == 'zobo':
@@ -575,7 +602,7 @@ class Bot:
             self.runs += 1
             self.say(f'adventure #{self.runs} ended, silver {m.group(1) if m else "?"}; codex total now {sum(self.codex.values())}')
             self.w.writerow([datetime.now().isoformat(), 'ended', '', '', '', m.group(1) if m else '', len(banked)]); self.log.flush()
-            self.pack = []
+            self.pack = []; self.unread_find = False
             self.ph.tap('accept')
         elif scr == 'collections':
             self.ph.tap('close')

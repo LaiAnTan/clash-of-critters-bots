@@ -13,15 +13,13 @@ The bot walks deeper into the ruins one room at a time. Every few rooms a Zobo b
 ```mermaid
 flowchart LR
     Z[Zobo shows a win chance] --> Q{New team record<br>in the backpack?}
-    Q -- no --> A{Win chance ≥ 50%?}
+    Q -- no --> F[Fight]
     Q -- yes --> B{Win chance ≥ 90%?}
-    A -- yes --> F[Fight]
-    A -- no --> R[Retreat: keep everything]
     B -- yes --> F
     B -- no --> R
 ```
 
-So there are two rules. With nothing worth protecting, fight at 50% or more. With a new team record in the backpack, only fight at 90% or more.
+So there are two rules. With nothing worth protecting, always fight: losing costs the team score nothing, and winning reaches rarer rooms. With a new team record in the backpack, only fight at 90% or more.
 
 ## The rules the model uses
 
@@ -49,7 +47,20 @@ Every experiment starts from the team's current codex and plays 1,000 torches at
 
 ## Results
 
-**The normal fight bar doesn't matter much.** Any bar from 40% to 55% scores about the same; 60% and 70% lose 1.5–4%. The bar stays at 50%.
+**Rerun on 2026-12-20 from the real team records** (49,620, 2,073 torches, friend support on, 3,000 runs each, ±16):
+
+| Policy | Torch Lv1 | Torch Lv2 |
+|---|---|---|
+| Fight at 50%+, protect records at 90% | 12,395 | 12,532 |
+| **Always fight, protect records at 90%** (chosen) | **12,441** | **12,545** |
+| Fight at 40%+, protect at 90% | 12,431 | 12,519 |
+| Fight at 50%+, never protect | 12,203 | 12,309 |
+| Always fight, never protect | 12,014 | 12,129 |
+
+Fighting with nothing to protect is a small gain and never a loss. Giving up the protection costs 1.5–3%.
+
+
+**The normal fight bar doesn't matter much.** Any bar from 40% to 55% scores about the same; 60% and 70% lose 1.5–4%. A later rerun (below) moved it to "always fight".
 
 **Protecting every record beats protecting only big ones.** Team score change against the old rule (90% bar, records of +500 or more):
 
