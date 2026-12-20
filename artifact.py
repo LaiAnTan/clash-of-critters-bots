@@ -27,12 +27,14 @@ MIN_GAIN = 1          # protect any new team record: near the codex ceiling even
 STOP_TORCHES = 1      # stop when torches fall below this
 PACE = (1.2, 2.2)     # seconds between actions (raise to slow it down further)
 CODEX_REFRESH_RUNS = 10   # re-read Collections every N adventures (teammates add records)
+TORCH_AT = {1: 900_000, 2: 1_900_000, 3: 5_000_000, 4: 14_000_000}   # silver for the next torch level, by current level (rewards-track tiers with a torch)
+TORCH_RETRY_RUNS = 5      # adventures to wait before looking again when the torch tier had no Claim button
 
 # tap points on a 1080x2412 screen; scaled to the real screen size
 REF_W, REF_H = 1080, 2412
 P = dict(start=(580, 2130), collections=(110, 2130), advance=(540, 2060),
          retreat=(270, 1960), fight=(790, 1960), accept=(540, 2262),
-         cont=(540, 1700), close=(540, 2340))
+         cont=(540, 1700), close=(540, 2340), track=(930, 330))
 
 NAMES = {  # codex names by rarity, as seen in Collections
     'red': ['Tutankhamun Mask', 'Gold Scarab', 'Sacred Scepter'],
@@ -180,6 +182,27 @@ def read_torches(img):
     return None
 
 
+def read_points(lines):
+    """personal points from the start screen's rewards bar, e.g. '43.2K/100K' -> 43200"""
+    for t, *_ in lines:
+        m = re.search(r'(\d+(?:\.\d+)?)\s*([KM])\s*[/I|]\s*[\dIO]', t.replace(',', '.').upper())
+        if m:
+            return round(float(m.group(1)) * (1_000 if m.group(2) == 'K' else 1_000_000))
+    return None
+
+
+def read_tier(t):
+    """rewards-track label 'Reach 1.9M' (OCR: 'Reach l.9M', 'Reach SM', 'Reach IOOK') -> 1900000"""
+    m = re.match(r'\s*reach\s+([0-9IlOoS.,]+)\s*([KM])', t, re.I)
+    if not m:
+        return None
+    n = m.group(1).translate(str.maketrans('IlOoS,', '11005.')).rstrip('.')
+    try:
+        return round(float(n) * (1_000 if m.group(2).upper() == 'K' else 1_000_000))
+    except ValueError:
+        return None
+
+
 def read_popup(img, lines):
     """artifact found popup -> (name, value) or None (chest/buff popups give None).
     Works for blue/purple (name mid-screen) and gold/red (name near the top, value under the picture)."""
@@ -259,6 +282,9 @@ class Bot:
         self.bot_gain = 0
         self.mate_gain = 0
         self.torches = None
+        self.points = None
+        self.torch_level = None   # set from the first silver read: earlier torch tiers are taken as claimed
+        self.torch_retry_at = 0
         self.unknown = 0
         self.recoveries = 0
         self.log = open(os.path.join(HERE, 'artifact_log.csv'), 'a', newline='')
@@ -270,7 +296,8 @@ class Bot:
         now = sum(self.codex.values())
         return (f'Team score {self.codex_start:,} -> {now:,}  (+{now - self.codex_start:,}: '
                 f'+{self.bot_gain:,} from this bot, +{self.mate_gain:,} from teammates)  '
-                f'| adventures {self.runs} | torches {self.torches if self.torches is not None else "?"}')
+                f'| adventures {self.runs} | torches {self.torches if self.torches is not None else "?"}'
+                f' | silver {f"{self.points:,}" if self.points is not None else "?"} | torch Lv{self.torch_level or "?"}')
 
     def say(self, *m):
         sys.stdout.write('\r\033[K')            # clear the status line
@@ -368,6 +395,62 @@ class Bot:
         why = (f'protecting {", ".join(f"{n} +{g}" for n, g in big.items())}' if big else 'no valuable record in pack')
         return fight, bar, why
 
+    def claim_torch(self, need):
+        """open the rewards track, find the tier worth `need` silver and press Claim inside that card only;
+        every other reward is left alone"""
+        self.say(f'silver {self.points:,} reached the torch Lv{self.torch_level + 1} tier ({need:,}) -> opening the rewards track')
+        self.ph.tap('track'); time.sleep(3)
+        claimed = centred = False
+        for _ in range(40):
+            img = self.ph.shot(); lines = ocr.read(img)
+            tiers = [(read_tier(t), y0) for t, x0, y0, x1, y1 in lines if read_tier(t)]
+            if not tiers:
+                break
+            card = next((y for v, y in tiers if v == need), None)
+            if card is None:
+                hi = max(v for v, _ in tiers)
+                if min(v for v, _ in tiers) < need < hi:
+                    break       # the tier should be on screen but its label wasn't read
+                a, b = ('600', '1800') if need > hi else ('1800', '600')   # higher tiers are further up
+                self.ph._run('shell', 'input', 'swipe', '540', a, '540', b, '900')
+                time.sleep(1.5); continue
+            if not 300 < card < 1500 and not centred:     # bring the whole card into view, clear of the X bar
+                centred = True
+                self.ph._run('shell', 'input', 'swipe', '540', '1300', '540', str(1300 - (card - 900)), '1200')
+                time.sleep(1.5); continue
+            img.save(os.path.join(HERE, 'shots', f'torch_tier_{int(time.time())}.png'))
+            btn = [l for l in lines if l[0].strip(' !.').lower().startswith('claim') and card - 20 < l[2] < card + 340]
+            if btn:
+                _, x0, y0, x1, y1 = btn[0]
+                self.ph.tap_at((x0 + x1) / 2, (y0 + y1) / 2, 6); time.sleep(2.5)
+                claimed = True
+                self.dismiss_reward()
+            break
+        if claimed:
+            self.torch_level += 1
+            self.say(f'claimed the torch tier ({need:,}) -> torch Lv{self.torch_level}')
+            self.w.writerow([time.strftime('%F %T'), 'torch', self.torch_level, need, self.points]); self.log.flush()
+        else:
+            self.torch_retry_at = self.runs + TORCH_RETRY_RUNS
+            self.say(f'no Claim button on the {need:,} tier (screenshot in shots/); trying again in {TORCH_RETRY_RUNS} adventures')
+        for _ in range(3):
+            self.ph.tap('close'); time.sleep(2.5)
+            if not any(read_tier(t) for t, *_ in ocr.read(self.ph.shot(), fast=True)):
+                break
+
+    def dismiss_reward(self):
+        """after a claim: press OK/Confirm-type buttons on the reward pop-up until the track is back"""
+        for _ in range(5):
+            lines = ocr.read(self.ph.shot())
+            if any(read_tier(t) for t, *_ in lines):
+                return
+            b = [l for l in lines if norm(l[0]).lower().strip(' !.') in DISMISS and 'claim' not in l[0].lower()]
+            if b:
+                _, x0, y0, x1, y1 = b[0]; self.ph.tap_at((x0 + x1) / 2, (y0 + y1) / 2, 6)
+            else:
+                self.ph.tap_at(540, 1500, 20)   # tap empty space to close a 'you got' pop-up
+            time.sleep(2)
+
     def step(self):
         img, lines, scr = self.look()
         for t, x0, y0, x1, y1 in lines:
@@ -404,6 +487,14 @@ class Bot:
 
         if scr == 'start':
             t = read_torches(img); self.torches = t
+            pts = read_points(lines)
+            if pts is not None and (self.points is None or pts >= self.points):
+                self.points = pts
+                if self.torch_level is None:
+                    self.torch_level = 1 + sum(pts >= v for v in TORCH_AT.values())
+                need = TORCH_AT.get(self.torch_level)
+                if need and pts >= need and self.runs >= self.torch_retry_at:
+                    self.claim_torch(need); return True
             if t is not None and t < STOP_TORCHES:
                 self.say(f'Stopped: {t} torches left'); return False
             if self.a.max_runs and self.runs >= self.a.max_runs:
