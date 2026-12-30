@@ -14,6 +14,7 @@ Usage:
   ./critters artifact --max-runs 20    stop after 20 adventures
 """
 import argparse, csv, difflib, os, random, re, sys, threading, time
+from collections import Counter
 from datetime import datetime
 import numpy as np
 from PIL import Image, ImageOps
@@ -143,6 +144,23 @@ def yellow_number(img, box):
     return vals[0] if len(vals) == 1 else None
 
 
+def voted_number(img, box, first, name):
+    """The full-screen read can flip 6/8/9 in the yellow value (6686 -> 9899), the same way every time.
+    Read an enlarged crop two more ways plus the yellow pixels; return the plausible value most reads agree on."""
+    x0, y0, x1, y1 = box
+    c = img.convert('RGB').crop((int(x0 - 8), int(y0 - 15), int(x1 + 15), int(y1 + 15)))
+    c = c.resize((c.width * 4, c.height * 4), Image.LANCZOS)
+    green = ImageOps.invert(ImageOps.autocontrast(c.getchannel('G'))).convert('RGB')
+    votes = Counter([first, yellow_number(img, box)])
+    for im in (c, green):
+        vals = [v for v in (num(t) for t, *_ in ocr.read(im)) if v]
+        votes[vals[0] if len(vals) == 1 else None] += 1
+    top = [(v, n) for v, n in votes.most_common() if v and plausible(name, v)]
+    if not top or top[0][1] < 2 or (len(top) > 1 and top[1][1] == top[0][1]):
+        return None
+    return top[0][0]
+
+
 def _chance_numbers(text):
     """'Win chance 55% +8%' / '55+8%' / '55 % + 8 %' -> [55, 8]"""
     t = text.lower().replace('o', '0').replace(' ', '')
@@ -245,9 +263,8 @@ def read_popup(img, lines):
             if best is None or d < best[0]:
                 best = (d, v, (x0, y0, x1, y1))
     if best and rarity(name) in ('gold', 'red'):
-        y = yellow_number(img, best[2])
-        if y is not None:
-            best = (best[0], y)
+        v = voted_number(img, best[2], best[1], name)
+        return (name, v) if v else None
     if best is None:   # fall back to OCR of the band under the name
         for t, *_ in crop_ocr(img, (240, ny1 * REF_H / H, 840, min(REF_H - 300, ny1 * REF_H / H + 1100)), invert=True):
             v = num(t)
@@ -347,21 +364,23 @@ class Bot:
 
     def read_codex(self):
         self.say('reading Collections...')
-        self.ph.tap('collections'); time.sleep(1.5)
-        merged, last = {}, None
-        for _ in range(4):
-            img, lines, scr = self.look()
-            page = read_codex_page(img, lines)
-            merged.update({k: max(v, merged.get(k, 0)) for k, v in page.items()})
-            if page == last:
+        merged = {}
+        for _ in range(2):                  # a second pass if text recognition missed an artifact
+            self.ph.tap('collections'); time.sleep(1.5)
+            last = None
+            for _ in range(4):
+                img, lines, scr = self.look()
+                page = read_codex_page(img, lines)
+                merged.update({k: max(v, merged.get(k, 0)) for k, v in page.items() if plausible(k, v)})
+                if page == last:
+                    break
+                last = page
+                self.ph.swipe_up(); time.sleep(1.0)
+            self.ph.tap('close'); time.sleep(1.2)
+            if all(n in merged for n in ALL_NAMES):
                 break
-            last = page
-            self.ph.swipe_up(); time.sleep(1.0)
-        self.ph.tap('close'); time.sleep(1.2)
         before = sum(self.codex.values())
-        for k, v in merged.items():
-            if plausible(k, v):
-                self.codex[k] = v           # Collections is the truth: also undoes an earlier misread find
+        self.codex.update(merged)           # Collections is the truth: also undoes an earlier misread find
         if self.codex_start is None:
             self.codex_start = sum(self.codex.values())
         else:
@@ -497,7 +516,12 @@ class Bot:
                 return True
         if any('tatari party' in t.lower() or t.strip().lower() == 'mall' for t, *_ in lines):
             self.say('on the Pinball screen -> opening Artifact Adventure')
-            self.ph.tap_at(980, 800, 5); time.sleep(4)
+            # the tile moves up when another event above it ends: use the lowest time label ("Ends in 1d" / "08:32:52") on the right side
+            k = REF_H / img.size[1]
+            tiles = [((x0 + x1) / 2 * k, y0 * k) for t, x0, y0, x1, y1 in lines
+                     if re.search(r'ends in|\d\d:\d\d:\d\d', t.lower()) and x0 * k > 850 and 450 < y0 * k < 1000]
+            x, y = max(tiles, key=lambda c: c[1]) if tiles else (980, 860)
+            self.ph.tap_at(x, y - 60, 5); time.sleep(4)
             return True
         if scr == 'unknown':
             for t, x0, y0, x1, y1 in lines:
