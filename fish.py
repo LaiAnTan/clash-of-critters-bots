@@ -208,6 +208,13 @@ def dimmed(img):
     return np.asarray(box(img, 'sky').convert('L')).mean() < 90
 
 
+def tabs_bright(img):
+    """the bottom tabs' white labels (town, Pinball) at full brightness: no popup is covering the screen,
+    even when the town is dark because it's evening there"""
+    a = np.asarray(img.convert('RGB').resize((REF_W, REF_H))).max(-1)[2320:2375]
+    return all(np.percentile(a[:, x0:x1], 98) > 230 for x0, x1 in ((40, 190), (890, 1050)))
+
+
 def sky_blue(img):
     """the fishing screen has open sky at the top; the town (whose grass passes for the cast button) doesn't"""
     a = np.asarray(box(img, 'sky').convert('RGB')).astype(int)
@@ -308,6 +315,8 @@ class Fisher:
         and the Fishing Contest from the town or Pinball. Never presses Back or the bottom X blindly:
         on the fishing screen both leave the event. On a screen it doesn't know (another event), it stops
         rather than tapping around."""
+        if not self.ph.game_in_front():
+            tries = max(tries, START_TRIES)  # the game closed or crashed: opening and loading it takes a minute or two
         known, unknown = False, 0           # unknown screens only count once the game has finished loading
         for i in range(tries):
             if not self.ph.game_in_front():
@@ -315,7 +324,7 @@ class Fisher:
             img = self.shot()
             if on_fishing_screen(img) and (sky_blue(img) or 'collections' in ocr_text(img)):
                 return img
-            if dimmed(img):
+            if dimmed(img) and not tabs_bright(img):
                 text = ocr_text(img)
                 if 'another device' in text:
                     self.say('The game is logged in on another device. Close it there, then press Restart here.')
@@ -334,7 +343,8 @@ class Fisher:
                 if any('battle' in l and 'repor' in l or 'contin' in l or 'contlnue' in l for l in lines):  # Battle Report: tap to continue
                     self.say('closing a report ("Tap to continue")')
                     self.tap('event_close'); time.sleep(3)
-                elif any('nvasion' in l for l in lines) or (any('maze' in l for l in lines) and any('ranking' in l for l in lines)):  # Horde Invasion / Sandy Maze pages (not the town's 'Horde Incoming' banner): X at the bottom
+                elif (any('nvasion' in l for l in lines) and not any(l.strip() == 'pinball' for l in lines)) \
+                        or any('kill rank' in l for l in lines) or (any('maze' in l for l in lines) and any('ranking' in l for l in lines)):  # Horde Invasion / its Kill Rankings / Sandy Maze pages (not the town, whose banner also says 'Horde Invasion'): X at the bottom
                     self.say('closing an event page')
                     self.tap('event_close'); time.sleep(3)
                 elif any('push' in l or 'mall' in l for l in lines):  # the Pinball screen
